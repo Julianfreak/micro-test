@@ -88,7 +88,7 @@ func run() (runErr error) {
 
 	server := &http.Server{
 		Addr:              ":" + strconv.Itoa(port),
-		Handler:           tokenManager.Middleware(mux),
+		Handler:           httpapi.NewAuthMiddleware(tokenManager)(mux),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,

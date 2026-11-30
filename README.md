@@ -209,7 +209,8 @@ El workflow de GitHub Actions está en `.github/workflows/ci.yml`. Usa Go 1.23.3
 ├── docs/                         # OpenAPI generado con Swaggo
 ├── web/                          # Interfaz React + TypeScript (Vite)
 ├── internal/
-│   ├── httpapi/                  # Adaptador de entrada HTTP y sus pruebas
+│   ├── auth/                     # Credenciales y creación/validación de JWT
+│   ├── httpapi/                  # Endpoints y middleware HTTP, con sus pruebas
 │   ├── inventory/                # Dominio, puerto de salida y servicio de aplicación
 │   └── postgres/                 # Adaptador de persistencia y migraciones
 │       └── migrations/
