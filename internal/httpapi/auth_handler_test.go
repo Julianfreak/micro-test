@@ -39,46 +39,6 @@ func TestTokenHandlerIssuesBearerToken(t *testing.T) {
 	}
 }
 
-func TestSessionHandlerIssuesHttpOnlySessionCookie(t *testing.T) {
-	manager, err := auth.NewManager("operator", "strong-password", "0123456789abcdef0123456789abcdef")
-	if err != nil {
-		t.Fatalf("NewManager() error = %v", err)
-	}
-
-	handler := NewSessionHandler(manager, true)
-	response := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/auth/token",
-		strings.NewReader(`{"username":"operator","password":"strong-password"}`))
-	handler.ServeHTTP(response, request)
-
-	if response.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d; body: %s", response.Code, http.StatusOK, response.Body)
-	}
-	var result sessionResponse
-	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
-		t.Fatalf("decode token response: %v", err)
-	}
-	if result.ExpiresIn != 86400 {
-		t.Fatalf("unexpected token response: %+v", result)
-	}
-	if strings.Contains(response.Body.String(), "access_token") {
-		t.Fatal("login response must not expose the session token")
-	}
-	cookies := response.Result().Cookies()
-	if len(cookies) != 1 {
-		t.Fatalf("response cookies = %d, want 1", len(cookies))
-	}
-	cookie := cookies[0]
-	if cookie.Name != auth.SessionCookieName || !cookie.HttpOnly || !cookie.Secure ||
-		cookie.SameSite != http.SameSiteLaxMode || cookie.Path != "/" ||
-		cookie.MaxAge != int(auth.TokenLifetime.Seconds()) {
-		t.Fatalf("unexpected session cookie: %+v", cookie)
-	}
-	if err := manager.ValidateToken(cookie.Value); err != nil {
-		t.Fatalf("ValidateToken() error = %v", err)
-	}
-}
-
 func TestLogoutHandlerExpiresSessionCookie(t *testing.T) {
 	response := httptest.NewRecorder()
 	NewLogoutHandler(true).ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/auth/logout", nil))

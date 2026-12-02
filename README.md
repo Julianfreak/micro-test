@@ -7,7 +7,8 @@ Microservicio de inventario desarrollado en Go. Sirve como base de referencia pa
 - API REST para crear, listar, consultar, actualizar y eliminar artículos.
 - PostgreSQL con creación automática de la tabla al iniciar el servicio.
 - Validación de solicitudes JSON y errores HTTP consistentes.
-- Autenticación JWT con credenciales configuradas por entorno y tokens con duración de 24 horas.
+- Inicio de sesión web con Google OpenID Connect (Authorization Code + PKCE), cookies HttpOnly y JWT de sesión de 24 horas.
+- JWT Bearer con credenciales configuradas por entorno para clientes API.
 - Chequeos de salud diferenciados: liveness y readiness.
 - Apagado graceful y límites de tiempo para las conexiones HTTP.
 - Arquitectura hexagonal: aplicación y dominio aislados de los adaptadores HTTP y PostgreSQL.
@@ -22,19 +23,25 @@ Microservicio de inventario desarrollado en Go. Sirve como base de referencia pa
 - Go 1.23.3.
 - Docker Engine y Docker Compose v2.
 - OpenSSL para generar las credenciales de desarrollo del ejemplo.
+- `jq` para el ejemplo de cliente API con `curl`.
 
 ## Inicio rápido
 
-Desde la raíz del repositorio:
+Desde la raíz del repositorio, copia el archivo de entorno y configura el cliente OAuth de Google como se describe en [Configurar Google OAuth](#configurar-google-oauth):
 
 ```bash
 cp .env.example .env
+```
+
+Completa `.env` con el ID y el secreto de cliente de Google según [Configurar Google OAuth](#configurar-google-oauth). Reemplaza también los valores locales de `JWT_USERNAME`, `JWT_PASSWORD` y `JWT_SECRET`; genera `JWT_SECRET` con `openssl rand -hex 32`. Estas credenciales JWT se conservan para clientes API, no para el acceso web. `.env` es local, está excluido de Git y del contexto de Docker, y no debe compartirse ni usarse como almacén de secretos en producción.
+
+Luego construye e inicia el stack:
+
+```bash
 docker compose up --build -d
 ```
 
 Ese comando construye e inicia **PostgreSQL, la API y la interfaz web**. No hace falta abrir otra terminal ni ejecutar comandos de npm para usar la aplicación: cuando los contenedores estén listos, abre `http://localhost:8080`.
-
-Antes de iniciar, reemplaza los valores de ejemplo en `.env`; genera `JWT_SECRET` con `openssl rand -hex 32` y elige una contraseña segura. Guarda las credenciales para solicitar tokens. `.env` es local, está excluido de Git y del contexto de Docker, y no debe compartirse ni usarse como almacén de secretos en producción.
 
 Verifica el estado y los logs:
 
@@ -86,10 +93,11 @@ Cada artículo tiene un SKU único, un nombre y una cantidad no negativa:
 | `GET` | `/health/ready` | Comprueba que PostgreSQL responde |
 | `GET` | `/health` | Alias de readiness, conservado por compatibilidad |
 | `POST` | `/auth/token` | Emite un JWT Bearer para clientes API |
-| `POST` | `/auth/session` | Inicia sesión en la interfaz web y establece una cookie |
+| `GET` | `/auth/google/login` | Inicia el flujo Google OpenID Connect |
+| `GET` | `/auth/google/callback` | Valida la respuesta de Google y establece la sesión web |
 | `POST` | `/auth/logout` | Cierra la sesión eliminando la cookie |
 
-Las rutas protegidas aceptan `Authorization: Bearer <token>` o la cookie de sesión `HttpOnly`. `POST /auth/token`, `POST /auth/session` y `POST /auth/logout` son públicas; Swagger y las rutas de salud requieren autenticación. La cookie y el JWT expiran después de 24 horas. `/auth/token` conserva su respuesta JSON con el Bearer token para clientes API; la interfaz web usa `/auth/session`, que no expone el token en JavaScript.
+Las rutas protegidas aceptan `Authorization: Bearer <token>` o la cookie de sesión `HttpOnly`. `/auth/token`, las dos rutas OAuth de Google y `/auth/logout` son públicas; Swagger y las rutas de salud requieren autenticación. La cookie y los JWT expiran después de 24 horas. La interfaz web usa OpenID Connect con Authorization Code + PKCE; valida `state`, `nonce`, firma, emisor, audiencia, expiración y correo verificado. El token de Google no se expone al navegador ni se almacena; el backend emite su propia cookie de sesión. `/auth/token` conserva la autenticación por credenciales de entorno para clientes API. Toda cuenta Google autenticada comparte el mismo inventario global; no hay separación por usuario ni roles.
 `POST /items` acepta opcionalmente `Idempotency-Key`: durante 24 horas, repetir la misma clave y el mismo contenido devuelve el resultado original; reutilizar la clave con otro contenido responde `409`. Sin esa cabecera, se conserva el comportamiento actual.
 
 Para probar la API localmente en Insomnia, usa HTTP (el servidor local no configura TLS):
@@ -98,25 +106,26 @@ Para probar la API localmente en Insomnia, usa HTTP (el servidor local no config
 2. Selecciona cuerpo JSON y envía `{"username":"<JWT_USERNAME>","password":"<JWT_PASSWORD>"}`, usando los valores configurados localmente en `.env`.
 3. Copia `access_token` de la respuesta y configúralo como autenticación Bearer en las solicitudes protegidas, por ejemplo `GET http://localhost:8089/items`.
 
-Inicia sesión y guarda la cookie de sesión:
+Para usar la API desde `curl`, solicita el JWT en `/auth/token` y envíalo como Bearer:
 
 ```bash
-curl -c session.cookies -X POST http://localhost:8089/auth/session \
+set -a
+. ./.env
+set +a
+
+ACCESS_TOKEN=$(curl -sS -X POST http://localhost:8089/auth/token \
   -H 'Content-Type: application/json' \
-  -d "{\"username\":\"$JWT_USERNAME\",\"password\":\"$JWT_PASSWORD\"}"
-```
+  -d "{\"username\":\"$JWT_USERNAME\",\"password\":\"$JWT_PASSWORD\"}" \
+  | jq -r .access_token)
 
-Usa la cookie en las solicitudes protegidas:
-
-```bash
 curl -X POST http://localhost:8089/items \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H 'Content-Type: application/json' \
-  -b session.cookies \
   -H 'Idempotency-Key: 550e8400-e29b-41d4-a716-446655440000' \
   -d '{"sku":"SKU-001","name":"Teclado","quantity":12}'
 ```
 
-La interfaz web conserva esta cookie al recargar la página. Para cerrar la sesión, envía `POST /auth/logout` con la cookie.
+La interfaz web conserva la cookie HttpOnly al recargar la página. Para cerrar la sesión, envía `POST /auth/logout` desde la web.
 
 Las solicitudes inválidas responden `400`, las credenciales incorrectas o tokens ausentes/inválidos `401`, los recursos inexistentes `404` y los SKU duplicados `409`. Las respuestas de error usan el formato:
 
@@ -137,9 +146,22 @@ La especificación OpenAPI está disponible en Swagger UI y en `docs/swagger.jso
 | `JWT_USERNAME` | — | Usuario requerido para solicitar un token |
 | `JWT_PASSWORD` | — | Contraseña requerida para solicitar un token |
 | `JWT_SECRET` | — | Clave de firma HS256 requerida; mínimo 32 bytes |
+| `GOOGLE_CLIENT_ID` | — | ID del cliente OAuth 2.0 de Google |
+| `GOOGLE_CLIENT_SECRET` | — | Secreto del cliente OAuth 2.0 de Google |
+| `GOOGLE_REDIRECT_URL` | `http://localhost:8080/auth/google/callback` | URI de retorno registrada en Google Cloud; usa HTTPS fuera de localhost |
 | `COOKIE_SECURE` | `false` | Activa el atributo `Secure` de la cookie; debe ser `true` detrás de HTTPS en producción |
 
-Para ejecutar el servicio directamente con Go, inicia PostgreSQL por separado y carga las variables JWT desde `.env` (Go no lee ese archivo automáticamente):
+### Configurar Google OAuth
+
+1. En Google Cloud Console, crea un proyecto y configura la pantalla de consentimiento OAuth.
+2. Crea un ID de cliente OAuth de tipo **Aplicación web**.
+3. En **URI de redireccionamiento autorizados**, registra exactamente `http://localhost:8080/auth/google/callback`.
+4. Copia el ID de cliente y el secreto en `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET` dentro de `.env`; no los incluyas en Git.
+5. Inicia el stack con `docker compose up --build -d` y abre `http://localhost:8080`.
+
+Mientras la pantalla de consentimiento esté en modo **Prueba**, Google solo permitirá iniciar sesión a las cuentas que agregues como usuarios de prueba. Para aceptar cuentas generales, configura y publica la aplicación según los requisitos de verificación de Google. Si cambias `WEB_PORT`, actualiza `GOOGLE_REDIRECT_URL` y registra la misma URI exacta en Google Cloud. En un entorno público usa HTTPS, define `COOKIE_SECURE=true` y guarda los secretos en un gestor de secretos.
+
+Para ejecutar el servicio directamente con Go, inicia PostgreSQL por separado y carga las variables configuradas en `.env` (Go no lee ese archivo automáticamente):
 
 ```bash
 set -a
@@ -171,7 +193,9 @@ cd web
 npm run build
 ```
 
-Para un despliegue público, termina HTTPS en un proxy o balanceador, configura `COOKIE_SECURE=true` y reemplaza las credenciales locales por secretos gestionados fuera del repositorio. La imagen de frontend incluye comprobación de salud; el volumen persistente solo contiene datos de PostgreSQL.
+Para iniciar sesión con Google mientras usas Vite, configura `GOOGLE_REDIRECT_URL=http://localhost:5173/auth/google/callback` y registra exactamente esa URI en Google Cloud.
+
+Para un despliegue público, termina HTTPS en un proxy o balanceador, configura `COOKIE_SECURE=true` y reemplaza las credenciales locales por secretos gestionados fuera del repositorio. Registra en Google Cloud el callback público exacto configurado en `GOOGLE_REDIRECT_URL`. La imagen de frontend incluye comprobación de salud; el volumen persistente solo contiene datos de PostgreSQL.
 
 ## Desarrollo y validación
 

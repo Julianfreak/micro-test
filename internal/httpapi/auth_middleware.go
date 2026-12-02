@@ -16,7 +16,8 @@ type TokenValidator interface {
 func NewAuthMiddleware(validator TokenValidator) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/auth/token" || r.URL.Path == "/auth/session" || r.URL.Path == "/auth/logout" {
+			if r.URL.Path == "/auth/token" || r.URL.Path == "/auth/logout" ||
+				r.URL.Path == "/auth/google/login" || r.URL.Path == "/auth/google/callback" {
 				next.ServeHTTP(w, r)
 				return
 			}

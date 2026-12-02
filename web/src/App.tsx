@@ -28,17 +28,11 @@ import { ApiError, api, type InventoryItem } from './api'
 const EMPTY_ITEMS: InventoryItem[] = []
 
 function App() {
-  const queryClient = useQueryClient()
+  const authError = new URLSearchParams(window.location.search).get('auth_error')
   const session = useQuery({
     queryKey: ['session'],
     queryFn: api.session,
     retry: false,
-  })
-  const login = useMutation({
-    mutationFn: api.login,
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['session'] })
-    },
   })
 
   if (session.isPending) {
@@ -51,11 +45,7 @@ function App() {
 
   if (!session.isSuccess) {
     return (
-      <LoginScreen
-        isLoading={login.isPending}
-        error={login.error instanceof Error ? login.error.message : undefined}
-        onSubmit={(username, password) => login.mutate({ username, password })}
-      />
+      <LoginScreen error={authError === 'google' ? 'No se pudo completar el inicio de sesión con Google. Inténtalo de nuevo.' : undefined} />
     )
   }
 
@@ -89,23 +79,7 @@ function ServiceUnavailable({ onRetry }: { onRetry: () => void }) {
   )
 }
 
-function LoginScreen({
-  isLoading,
-  error,
-  onSubmit,
-}: {
-  isLoading: boolean
-  error?: string
-  onSubmit: (username: string, password: string) => void
-}) {
-  const [username, setUsername] = useState('')
-  const [password, setPassword] = useState('')
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    onSubmit(username.trim(), password)
-  }
-
+function LoginScreen({ error }: { error?: string }) {
   return (
     <main className="login-shell">
       <div className="login-decoration decoration-one" />
@@ -115,39 +89,13 @@ function LoginScreen({
         <div className="login-heading">
           <div className="eyebrow"><ShieldCheck size={14} /> ACCESO SEGURO</div>
           <h1>Qué bueno tenerte<br />de vuelta.</h1>
-          <p>Inicia sesión para administrar tu inventario.</p>
+          <p>Continúa con Google para administrar el inventario compartido.</p>
         </div>
-        <form className="login-form" onSubmit={submit}>
-          <label htmlFor="username">Usuario</label>
-          <input
-            autoComplete="username"
-            autoFocus
-            id="username"
-            name="username"
-            onChange={(event) => setUsername(event.target.value)}
-            placeholder="Tu usuario"
-            required
-            value={username}
-          />
-          <label htmlFor="password">Contraseña</label>
-          <input
-            autoComplete="current-password"
-            id="password"
-            name="password"
-            onChange={(event) => setPassword(event.target.value)}
-            placeholder="Tu contraseña"
-            required
-            type="password"
-            value={password}
-          />
-          {error && <p className="form-error" role="alert">{error}</p>}
-          <button className="button button-primary button-wide login-submit" disabled={isLoading}>
-            {isLoading ? <LoaderCircle className="spin" size={17} /> : null}
-            {isLoading ? 'Verificando…' : 'Iniciar sesión'}
-            {!isLoading && <ArrowUpRight size={17} />}
-          </button>
-        </form>
-        <div className="login-footnote"><ShieldCheck size={14} /> Sesión protegida con cifrado</div>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <a className="button button-primary button-wide login-submit" href="/auth/google/login">
+          Continuar con Google <ArrowUpRight size={17} />
+        </a>
+        <div className="login-footnote"><ShieldCheck size={14} /> Acceso mediante OpenID Connect</div>
       </section>
       <p className="login-caption">INVENTARIO, BAJO CONTROL.</p>
     </main>

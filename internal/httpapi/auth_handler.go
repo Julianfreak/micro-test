@@ -26,10 +26,6 @@ type tokenResponse struct {
 	ExpiresIn   int64  `json:"expires_in"`
 }
 
-type sessionResponse struct {
-	ExpiresIn int64 `json:"expires_in"`
-}
-
 // @Summary      Obtain a JWT access token
 // @Tags         auth
 // @Accept       json
@@ -41,24 +37,10 @@ type sessionResponse struct {
 // @Failure      500 {object} errorResponse
 // @Router       /auth/token [post]
 func NewTokenHandler(issuer TokenIssuer) http.Handler {
-	return newCredentialHandler(issuer, false, true)
+	return newCredentialHandler(issuer)
 }
 
-// @Summary      Create a persistent browser session
-// @Tags         auth
-// @Accept       json
-// @Produce      json
-// @Param        credentials body tokenRequest true "Configured username and password"
-// @Success      200 {object} sessionResponse
-// @Failure      400 {object} errorResponse
-// @Failure      401 {object} errorResponse
-// @Failure      500 {object} errorResponse
-// @Router       /auth/session [post]
-func NewSessionHandler(issuer TokenIssuer, secureCookie bool) http.Handler {
-	return newCredentialHandler(issuer, secureCookie, false)
-}
-
-func newCredentialHandler(issuer TokenIssuer, secureCookie, includeToken bool) http.Handler {
+func newCredentialHandler(issuer TokenIssuer) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 		decoder := json.NewDecoder(r.Body)
@@ -84,28 +66,24 @@ func newCredentialHandler(issuer TokenIssuer, secureCookie, includeToken bool) h
 			writeError(w, http.StatusInternalServerError, "could not issue access token")
 			return
 		}
-		if includeToken {
-			writeJSON(w, http.StatusOK, tokenResponse{
-				AccessToken: token,
-				TokenType:   "Bearer",
-				ExpiresIn:   int64(auth.TokenLifetime.Seconds()),
-			})
-			return
-		}
+		writeJSON(w, http.StatusOK, tokenResponse{
+			AccessToken: token,
+			TokenType:   "Bearer",
+			ExpiresIn:   int64(auth.TokenLifetime.Seconds()),
+		})
+	})
+}
 
-		http.SetCookie(w, &http.Cookie{
-			Name:     auth.SessionCookieName,
-			Value:    token,
-			Path:     "/",
-			HttpOnly: true,
-			Secure:   secureCookie,
-			SameSite: http.SameSiteLaxMode,
-			MaxAge:   int(auth.TokenLifetime.Seconds()),
-			Expires:  time.Now().Add(auth.TokenLifetime),
-		})
-		writeJSON(w, http.StatusOK, sessionResponse{
-			ExpiresIn: int64(auth.TokenLifetime.Seconds()),
-		})
+func setSessionCookie(w http.ResponseWriter, token string, secureCookie bool) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     auth.SessionCookieName,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   secureCookie,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   int(auth.TokenLifetime.Seconds()),
+		Expires:  time.Now().Add(auth.TokenLifetime),
 	})
 }
 

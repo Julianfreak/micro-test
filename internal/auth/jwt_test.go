@@ -43,6 +43,16 @@ func TestIssueAndValidateToken(t *testing.T) {
 	if err := manager.ValidateToken(token); err != nil {
 		t.Fatalf("ValidateToken() error = %v", err)
 	}
+	sessionToken, err := manager.IssueSessionToken("google-subject")
+	if err != nil {
+		t.Fatalf("IssueSessionToken() error = %v", err)
+	}
+	if err := manager.ValidateToken(sessionToken); err != nil {
+		t.Fatalf("ValidateToken(session) error = %v", err)
+	}
+	if _, err := manager.IssueSessionToken(""); err == nil {
+		t.Fatal("IssueSessionToken() error = nil, want empty-subject error")
+	}
 	if _, err := manager.IssueToken("operator", "wrong-password"); err != ErrInvalidCredentials {
 		t.Fatalf("IssueToken() error = %v, want ErrInvalidCredentials", err)
 	}
@@ -56,48 +66,60 @@ func TestValidateTokenRejectsExpiredAndWrongSubject(t *testing.T) {
 
 	tests := []struct {
 		name   string
-		claims jwt.RegisteredClaims
+		claims tokenClaims
 	}{
 		{
 			name: "expired",
-			claims: jwt.RegisteredClaims{
-				Issuer:    tokenIssuer,
-				Subject:   "operator",
-				IssuedAt:  jwt.NewNumericDate(time.Now().Add(-2 * TokenLifetime)),
-				ExpiresAt: jwt.NewNumericDate(time.Now().Add(-TokenLifetime)),
+			claims: tokenClaims{
+				TokenType: apiTokenType,
+				RegisteredClaims: jwt.RegisteredClaims{
+					Issuer:    tokenIssuer,
+					Subject:   "operator",
+					IssuedAt:  jwt.NewNumericDate(time.Now().Add(-2 * TokenLifetime)),
+					ExpiresAt: jwt.NewNumericDate(time.Now().Add(-TokenLifetime)),
+				},
 			},
 		},
 		{
 			name: "wrong subject",
-			claims: jwt.RegisteredClaims{
-				Issuer:    tokenIssuer,
-				Subject:   "another-user",
-				IssuedAt:  jwt.NewNumericDate(time.Now()),
-				ExpiresAt: jwt.NewNumericDate(time.Now().Add(TokenLifetime)),
+			claims: tokenClaims{
+				TokenType: apiTokenType,
+				RegisteredClaims: jwt.RegisteredClaims{
+					Issuer:    tokenIssuer,
+					Subject:   "another-user",
+					IssuedAt:  jwt.NewNumericDate(time.Now()),
+					ExpiresAt: jwt.NewNumericDate(time.Now().Add(TokenLifetime)),
+				},
 			},
 		},
 		{
 			name: "missing expiration",
-			claims: jwt.RegisteredClaims{
-				Issuer:   tokenIssuer,
-				Subject:  "operator",
-				IssuedAt: jwt.NewNumericDate(time.Now()),
+			claims: tokenClaims{
+				TokenType: apiTokenType,
+				RegisteredClaims: jwt.RegisteredClaims{
+					Issuer:   tokenIssuer,
+					Subject:  "operator",
+					IssuedAt: jwt.NewNumericDate(time.Now()),
+				},
 			},
 		},
 		{
 			name: "wrong issuer",
-			claims: jwt.RegisteredClaims{
-				Issuer:    "another-service",
-				Subject:   "operator",
-				IssuedAt:  jwt.NewNumericDate(time.Now()),
-				ExpiresAt: jwt.NewNumericDate(time.Now().Add(TokenLifetime)),
+			claims: tokenClaims{
+				TokenType: apiTokenType,
+				RegisteredClaims: jwt.RegisteredClaims{
+					Issuer:    "another-service",
+					Subject:   "operator",
+					IssuedAt:  jwt.NewNumericDate(time.Now()),
+					ExpiresAt: jwt.NewNumericDate(time.Now().Add(TokenLifetime)),
+				},
 			},
 		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, test.claims).SignedString(manager.secret)
+			signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, &test.claims).SignedString(manager.secret)
 			if err != nil {
 				t.Fatalf("SignedString() error = %v", err)
 			}

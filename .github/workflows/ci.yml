@@ -64,4 +64,6 @@ jobs:
         JWT_USERNAME: ci
         JWT_PASSWORD: ci
         JWT_SECRET: 01234567890123456789012345678901
+        GOOGLE_CLIENT_ID: ci-client-id
+        GOOGLE_CLIENT_SECRET: ci-client-secret
       run: docker compose build

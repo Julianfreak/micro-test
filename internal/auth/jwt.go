@@ -14,6 +14,11 @@ const SessionCookieName = "micro_test_session"
 
 const tokenIssuer = "micro-test"
 
+const (
+	apiTokenType     = "api"
+	sessionTokenType = "session"
+)
+
 var ErrInvalidCredentials = errors.New("invalid credentials")
 
 type Manager struct {
@@ -46,12 +51,31 @@ func (m *Manager) IssueToken(username, password string) (string, error) {
 		return "", ErrInvalidCredentials
 	}
 
+	return m.issueToken(m.username, apiTokenType)
+}
+
+func (m *Manager) IssueSessionToken(subject string) (string, error) {
+	if subject == "" {
+		return "", errors.New("session subject must not be empty")
+	}
+	return m.issueToken(subject, sessionTokenType)
+}
+
+type tokenClaims struct {
+	jwt.RegisteredClaims
+	TokenType string `json:"token_type"`
+}
+
+func (m *Manager) issueToken(subject, tokenType string) (string, error) {
 	now := time.Now().UTC().Truncate(time.Second)
-	claims := jwt.RegisteredClaims{
-		Issuer:    tokenIssuer,
-		Subject:   m.username,
-		IssuedAt:  jwt.NewNumericDate(now),
-		ExpiresAt: jwt.NewNumericDate(now.Add(TokenLifetime)),
+	claims := tokenClaims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			Issuer:    tokenIssuer,
+			Subject:   subject,
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(TokenLifetime)),
+		},
+		TokenType: tokenType,
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	signed, err := token.SignedString(m.secret)
@@ -62,7 +86,7 @@ func (m *Manager) IssueToken(username, password string) (string, error) {
 }
 
 func (m *Manager) ValidateToken(tokenString string) error {
-	claims := &jwt.RegisteredClaims{}
+	claims := &tokenClaims{}
 	token, err := jwt.ParseWithClaims(
 		tokenString,
 		claims,
@@ -80,8 +104,17 @@ func (m *Manager) ValidateToken(tokenString string) error {
 	if err != nil {
 		return fmt.Errorf("validate JWT: %w", err)
 	}
-	if !token.Valid || claims.Subject != m.username {
+	if !token.Valid || claims.Subject == "" {
 		return errors.New("invalid JWT claims")
+	}
+	switch claims.TokenType {
+	case apiTokenType:
+		if claims.Subject != m.username {
+			return errors.New("invalid API token subject")
+		}
+	case sessionTokenType:
+	default:
+		return errors.New("invalid JWT token type")
 	}
 	return nil
 }

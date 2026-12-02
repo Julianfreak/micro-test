@@ -63,6 +63,14 @@ func run() (runErr error) {
 	if err != nil {
 		return fmt.Errorf("configure JWT authentication: %w", err)
 	}
+	googleAuth, err := auth.NewGoogleOIDCAuthenticator(
+		os.Getenv("GOOGLE_CLIENT_ID"),
+		os.Getenv("GOOGLE_CLIENT_SECRET"),
+		os.Getenv("GOOGLE_REDIRECT_URL"),
+	)
+	if err != nil {
+		return fmt.Errorf("configure Google OpenID Connect: %w", err)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -82,8 +90,9 @@ func run() (runErr error) {
 	service := inventory.NewService(store)
 	mux := httpapi.NewHandler(service, store).Routes()
 	mux.Handle("POST /auth/token", httpapi.NewTokenHandler(tokenManager))
-	mux.Handle("POST /auth/session", httpapi.NewSessionHandler(tokenManager, secureCookie))
 	mux.Handle("POST /auth/logout", httpapi.NewLogoutHandler(secureCookie))
+	mux.Handle("GET /auth/google/login", httpapi.NewGoogleLoginHandler(googleAuth, secureCookie))
+	mux.Handle("GET /auth/google/callback", httpapi.NewGoogleCallbackHandler(googleAuth, tokenManager, secureCookie))
 	mux.Handle("/swagger/", httpSwagger.WrapHandler)
 
 	server := &http.Server{
