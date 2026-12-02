@@ -32,6 +32,8 @@ cp .env.example .env
 docker compose up --build -d
 ```
 
+Ese comando construye e inicia **PostgreSQL, la API y la interfaz web**. No hace falta abrir otra terminal ni ejecutar comandos de npm para usar la aplicación: cuando los contenedores estén listos, abre `http://localhost:8080`.
+
 Antes de iniciar, reemplaza los valores de ejemplo en `.env`; genera `JWT_SECRET` con `openssl rand -hex 32` y elige una contraseña segura. Guarda las credenciales para solicitar tokens. `.env` es local, está excluido de Git y del contexto de Docker, y no debe compartirse ni usarse como almacén de secretos en producción.
 
 Verifica el estado y los logs:
@@ -152,7 +154,9 @@ La tabla de inventario se crea automáticamente al arrancar.
 
 La aplicación React + TypeScript está en `web/`. Compose construye sus recursos estáticos en una etapa Node.js y los sirve con Nginx sin privilegios. El proxy mantiene frontend y API bajo el mismo origen, por lo que la cookie de sesión `HttpOnly` funciona sin configuración adicional de CORS.
 
-Para desarrollar la interfaz con recarga en caliente, inicia primero el backend con Compose y ejecuta Vite en otra terminal:
+### Desarrollo opcional del frontend
+
+El flujo normal no requiere estos pasos: úsalos **solo si vas a modificar el frontend y necesitas recarga en caliente**. Compose debe tener iniciados PostgreSQL y la API para que Vite pueda reenviarles las solicitudes:
 
 ```bash
 cd web
@@ -160,7 +164,7 @@ npm ci
 npm run dev
 ```
 
-Abre `http://localhost:5173`. El modo de desarrollo de Vite reenvía las solicitudes al backend en `http://localhost:8089`. Para comprobar la compilación de producción del frontend:
+En este modo alternativo, abre `http://localhost:5173`. Vite reenvía las solicitudes al backend en `http://localhost:8089`. Para comprobar manualmente la compilación de producción del frontend:
 
 ```bash
 cd web
