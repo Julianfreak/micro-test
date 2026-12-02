@@ -12,15 +12,15 @@ Microservicio de inventario desarrollado en Go. Sirve como base de referencia pa
 - Apagado graceful y límites de tiempo para las conexiones HTTP.
 - Arquitectura hexagonal: aplicación y dominio aislados de los adaptadores HTTP y PostgreSQL.
 - Pruebas unitarias del servicio con un repositorio en memoria y del adaptador HTTP con casos simulados.
-- Docker multi-stage y entorno local con Docker Compose.
+- Imágenes Docker multi-stage y entorno local con Docker Compose para PostgreSQL, API y frontend.
 - OpenAPI/Swagger en `/swagger/index.html`.
 - Interfaz web responsive en React para iniciar sesión y gestionar el inventario.
-- CI con compilación, pruebas con `-race`, formato, `go vet` y build de Docker.
+- CI con compilación y lint del frontend, pruebas Go con `-race`, formato, `go vet` y build de las imágenes Docker.
 
 ## Requisitos
 
 - Go 1.23.3.
-- Docker y Docker Compose para iniciar la API junto con PostgreSQL.
+- Docker Engine y Docker Compose v2.
 - OpenSSL para generar las credenciales de desarrollo del ejemplo.
 
 ## Inicio rápido
@@ -38,10 +38,11 @@ Verifica el estado y los logs:
 
 ```bash
 docker compose ps
-docker compose logs -f micro-test
+docker compose logs -f
 ```
 
-La API queda disponible en `http://localhost:8089` y Swagger en `http://localhost:8089/swagger/index.html`.
+La interfaz web queda disponible en `http://localhost:8080`; Nginx sirve los recursos estáticos y reenvía `/auth`, `/health`, `/items` y `/swagger` a la API mediante la red interna de Compose. La API también queda disponible directamente en `http://localhost:8089` y Swagger en `http://localhost:8089/swagger/index.html`.
+Si el puerto `8080` ya está ocupado, puedes cambiar el puerto de la interfaz, por ejemplo con `WEB_PORT=8081 docker compose up --build -d`.
 PostgreSQL conserva los datos en el volumen `postgres_data`; `docker compose down` detiene los servicios sin borrar ese volumen.
 
 Para detener los servicios:
@@ -149,9 +150,9 @@ La tabla de inventario se crea automáticamente al arrancar.
 
 ## Interfaz web
 
-La aplicación React + TypeScript está en `web/`. En desarrollo, Vite reenvía `/auth`, `/health`, `/items` y `/swagger` al backend en `http://localhost:8089`, por lo que frontend y API usan el mismo origen desde el navegador.
+La aplicación React + TypeScript está en `web/`. Compose construye sus recursos estáticos en una etapa Node.js y los sirve con Nginx sin privilegios. El proxy mantiene frontend y API bajo el mismo origen, por lo que la cookie de sesión `HttpOnly` funciona sin configuración adicional de CORS.
 
-Con el backend iniciado, abre otra terminal:
+Para desarrollar la interfaz con recarga en caliente, inicia primero el backend con Compose y ejecuta Vite en otra terminal:
 
 ```bash
 cd web
@@ -159,14 +160,14 @@ npm ci
 npm run dev
 ```
 
-Abre `http://localhost:5173`. Para validar la versión de producción del frontend:
+Abre `http://localhost:5173`. El modo de desarrollo de Vite reenvía las solicitudes al backend en `http://localhost:8089`. Para comprobar la compilación de producción del frontend:
 
 ```bash
 cd web
 npm run build
 ```
 
-En producción, sirve la aplicación y la API bajo el mismo origen mediante un proxy inverso y configura `COOKIE_SECURE=true` con HTTPS habilitado. La cookie usa `HttpOnly` y `SameSite=Lax`; no se guarda el JWT en `localStorage`.
+Para un despliegue público, termina HTTPS en un proxy o balanceador, configura `COOKIE_SECURE=true` y reemplaza las credenciales locales por secretos gestionados fuera del repositorio. La imagen de frontend incluye comprobación de salud; el volumen persistente solo contiene datos de PostgreSQL.
 
 ## Desarrollo y validación
 
@@ -207,7 +208,7 @@ El workflow de GitHub Actions está en `.github/workflows/ci.yml`. Usa Go 1.23.3
 ```text
 .
 ├── docs/                         # OpenAPI generado con Swaggo
-├── web/                          # Interfaz React + TypeScript (Vite)
+├── web/                          # Interfaz React + TypeScript (Vite) y su imagen Nginx
 ├── internal/
 │   ├── auth/                     # Credenciales y creación/validación de JWT
 │   ├── httpapi/                  # Endpoints y middleware HTTP, con sus pruebas
@@ -218,7 +219,7 @@ El workflow de GitHub Actions está en `.github/workflows/ci.yml`. Usa Go 1.23.3
 │           └── 002_idempotency_requests.sql
 ├── .github/workflows/ci.yml
 ├── Dockerfile                    # Build multi-stage con runtime mínimo
-├── docker-compose.yml            # API y PostgreSQL para desarrollo local
+├── docker-compose.yml            # PostgreSQL, API y frontend para desarrollo local
 ├── go.mod
 └── main.go
 ```

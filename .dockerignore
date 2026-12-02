@@ -9,3 +9,6 @@ docker-compose.yaml
 bin
 dist
 vendor
+coverage.out
+micro-test
+web/
