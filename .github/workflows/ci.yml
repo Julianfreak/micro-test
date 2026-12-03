@@ -66,4 +66,4 @@ jobs:
         JWT_SECRET: 01234567890123456789012345678901
         GOOGLE_CLIENT_ID: ci-client-id
         GOOGLE_CLIENT_SECRET: ci-client-secret
-      run: docker compose build
+      run: docker buildx bake -f docker-compose.yml --allow=fs.read=/etc/ssl/certs/ca-certificates.crt
