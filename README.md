@@ -197,6 +197,10 @@ Para iniciar sesión con Google mientras usas Vite, configura `GOOGLE_REDIRECT_U
 
 Para un despliegue público, termina HTTPS en un proxy o balanceador, configura `COOKIE_SECURE=true` y reemplaza las credenciales locales por secretos gestionados fuera del repositorio. Registra en Google Cloud el callback público exacto configurado en `GOOGLE_REDIRECT_URL`. La imagen de frontend incluye comprobación de salud; el volumen persistente solo contiene datos de PostgreSQL.
 
+## Despliegue en AWS con Terraform
+
+El directorio [`terraform/`](./terraform/README.md) contiene una base de infraestructura para desarrollo con ECS Fargate, RDS PostgreSQL privado, ECR, ALB y CloudFront con HTTPS. No incluye CI/CD; las imágenes se publican manualmente. Las tareas quedan detenidas al crear la infraestructura y se activan después de cargar los secretos y publicar las imágenes. Consulta la guía de Terraform para requisitos, configuración de Google OAuth, despliegue, costos y eliminación.
+
 ## Desarrollo y validación
 
 ```bash

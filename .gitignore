@@ -3,3 +3,16 @@ coverage.out
 .env.*
 !.env.example
 session.cookies
+
+# Terraform local state and variables
+terraform/.terraform/
+terraform/*.tfstate
+terraform/*.tfstate.*
+terraform/*.tfplan
+terraform/terraform.tfvars
+terraform/terraform.tfvars.json
+terraform/crash.log
+terraform/override.tf
+terraform/override.tf.json
+terraform/*_override.tf
+terraform/*_override.tf.json

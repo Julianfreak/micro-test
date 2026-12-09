@@ -11,4 +11,5 @@ dist
 vendor
 coverage.out
 micro-test
+terraform/
 web/
