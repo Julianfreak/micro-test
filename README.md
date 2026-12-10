@@ -225,7 +225,7 @@ go tool cover -html=coverage.out
 
 El workflow de CI también genera la cobertura y muestra su resumen en el resumen de la ejecución de GitHub Actions.
 
-Las pruebas del núcleo no requieren PostgreSQL; usan un repositorio en memoria para comprobar las reglas del servicio y la propagación de errores. El adaptador HTTP se prueba aparte mediante un puerto de aplicación simulado.
+Las pruebas unitarias del núcleo usan un repositorio en memoria y no requieren PostgreSQL. La prueba de integración del adaptador PostgreSQL se habilita con `TEST_DATABASE_URL` y verifica operaciones CRUD e idempotencia contra una base de datos dedicada; CI levanta una instancia efímera para ejecutarla. No apuntes esa variable a una base con datos que quieras conservar: la prueba crea y elimina registros de integración.
 
 Para regenerar la documentación Swagger después de modificar las anotaciones:
 
