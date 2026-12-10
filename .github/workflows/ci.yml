@@ -7,6 +7,26 @@ on:
     branches: [ main ]
 
 jobs:
+  terraform-validation:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Terraform
+      uses: hashicorp/setup-terraform@v3
+      with:
+        terraform_version: 1.17.3
+        terraform_wrapper: false
+
+    - name: Check Terraform formatting
+      run: terraform fmt -check -recursive terraform
+
+    - name: Initialize Terraform providers
+      run: terraform -chdir=terraform init -backend=false -input=false -lockfile=readonly
+
+    - name: Validate Terraform configuration
+      run: terraform -chdir=terraform validate -no-color
+
   build-and-test:
     runs-on: ubuntu-latest
     steps:

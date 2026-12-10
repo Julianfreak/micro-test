@@ -16,7 +16,7 @@ Microservicio de inventario desarrollado en Go. Sirve como base de referencia pa
 - Imágenes Docker multi-stage y entorno local con Docker Compose para PostgreSQL, API y frontend.
 - OpenAPI/Swagger en `/swagger/index.html`.
 - Interfaz web responsive en React para iniciar sesión y gestionar el inventario.
-- CI con compilación y lint del frontend, pruebas Go con `-race`, formato, `go vet` y build de las imágenes Docker.
+- CI con validación de Terraform, compilación y lint del frontend, pruebas Go con `-race`, formato, `go vet` y build de las imágenes Docker.
 
 ## Requisitos
 
@@ -233,7 +233,7 @@ Para regenerar la documentación Swagger después de modificar las anotaciones:
 go run github.com/swaggo/swag/cmd/swag@v1.16.6 init --generalInfo main.go --dir . --output docs --parseInternal
 ```
 
-El workflow de GitHub Actions está en `.github/workflows/ci.yml`. Usa Go 1.23.3 y valida el proyecto en los pushes y pull requests a `main`.
+El workflow de GitHub Actions está en `.github/workflows/ci.yml`. Valida Terraform 1.17.3 con formato, inicialización sin backend y `terraform validate`; además, usa Go 1.23.3 y valida el proyecto en los pushes y pull requests a `main`.
 
 ## Estructura del proyecto
 
