@@ -21,6 +21,10 @@ func NewAuthMiddleware(validator TokenValidator) func(http.Handler) http.Handler
 				next.ServeHTTP(w, r)
 				return
 			}
+			if r.URL.Path == "/health" || r.URL.Path == "/health/live" || r.URL.Path == "/health/ready" {
+				next.ServeHTTP(w, r)
+				return
+			}
 
 			token := ""
 			if authorization := r.Header.Get("Authorization"); authorization != "" {

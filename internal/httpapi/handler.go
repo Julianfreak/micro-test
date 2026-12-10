@@ -58,10 +58,9 @@ type healthResponse struct {
 // @Tags         health
 // @Produce      json
 // @Success      200 {object} healthResponse
-// @Failure      401 {object} errorResponse
-// @Security     BearerAuth
 // @Router       /health/live [get]
 func (h *Handler) live(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, healthResponse{Status: "UP", Agent: "local"})
 }
 
@@ -70,11 +69,10 @@ func (h *Handler) live(w http.ResponseWriter, _ *http.Request) {
 // @Produce      json
 // @Success      200 {object} healthResponse
 // @Failure      503 {object} errorResponse
-// @Failure      401 {object} errorResponse
-// @Security     BearerAuth
 // @Router       /health [get]
 // @Router       /health/ready [get]
 func (h *Handler) ready(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if h.readiness != nil {
 		if err := h.readiness.PingContext(r.Context()); err != nil {
 			slog.ErrorContext(r.Context(), "readiness check failed", "error", err)

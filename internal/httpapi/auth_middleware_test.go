@@ -33,11 +33,15 @@ func TestAuthMiddlewareProtectsRoutesAndAllowsConfiguredCredentials(t *testing.T
 		cookie     string
 		wantStatus int
 	}{
-		{name: "missing token", path: "/health/live", wantStatus: http.StatusUnauthorized},
+		{name: "missing token", path: "/items", wantStatus: http.StatusUnauthorized},
 		{name: "token route is public", path: "/auth/token", wantStatus: http.StatusNoContent},
 		{name: "logout route is public", path: "/auth/logout", wantStatus: http.StatusNoContent},
 		{name: "Google login route is public", path: "/auth/google/login", wantStatus: http.StatusNoContent},
 		{name: "Google callback route is public", path: "/auth/google/callback", wantStatus: http.StatusNoContent},
+		{name: "health alias is public", path: "/health", wantStatus: http.StatusNoContent},
+		{name: "liveness route is public", path: "/health/live", wantStatus: http.StatusNoContent},
+		{name: "readiness route is public", path: "/health/ready", wantStatus: http.StatusNoContent},
+		{name: "health route does not accept a suffix", path: "/health/other", wantStatus: http.StatusUnauthorized},
 		{name: "valid bearer token", path: "/items", authHeader: "Bearer valid", wantStatus: http.StatusNoContent},
 		{name: "valid session cookie", path: "/items", cookie: "valid", wantStatus: http.StatusNoContent},
 		{name: "wrong authorization scheme", path: "/items", authHeader: "Basic token", wantStatus: http.StatusUnauthorized},

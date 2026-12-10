@@ -122,16 +122,10 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/httpapi.healthResponse'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/httpapi.errorResponse'
         "503":
           description: Service Unavailable
           schema:
             $ref: '#/definitions/httpapi.errorResponse'
-      security:
-      - BearerAuth: []
       summary: Check service readiness
       tags:
       - health
@@ -144,12 +138,6 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/httpapi.healthResponse'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/httpapi.errorResponse'
-      security:
-      - BearerAuth: []
       summary: Check whether the process is alive
       tags:
       - health
@@ -162,16 +150,10 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/httpapi.healthResponse'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/httpapi.errorResponse'
         "503":
           description: Service Unavailable
           schema:
             $ref: '#/definitions/httpapi.errorResponse'
-      security:
-      - BearerAuth: []
       summary: Check service readiness
       tags:
       - health

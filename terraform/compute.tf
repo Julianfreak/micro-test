@@ -17,8 +17,8 @@ resource "aws_lb_target_group" "api" {
 
   health_check {
     enabled             = true
-    path                = "/auth/google/login"
-    matcher             = "200-399"
+    path                = "/health/ready"
+    matcher             = "200"
     interval            = 30
     timeout             = 10
     healthy_threshold   = 2
