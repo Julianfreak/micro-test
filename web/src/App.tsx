@@ -80,6 +80,27 @@ function ServiceUnavailable({ onRetry }: { onRetry: () => void }) {
 }
 
 function LoginScreen({ error }: { error?: string }) {
+  const queryClient = useQueryClient()
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const login = useMutation({
+    mutationFn: () => api.login(username, password),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['session'] })
+    },
+  })
+
+  function submitCredentials(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    login.mutate()
+  }
+
+  const loginError = login.error instanceof ApiError && login.error.status === 401
+    ? 'El usuario o la contraseña no son correctos.'
+    : login.error instanceof Error
+      ? login.error.message
+      : undefined
+
   return (
     <main className="login-shell">
       <div className="login-decoration decoration-one" />
@@ -89,13 +110,40 @@ function LoginScreen({ error }: { error?: string }) {
         <div className="login-heading">
           <div className="eyebrow"><ShieldCheck size={14} /> ACCESO SEGURO</div>
           <h1>Qué bueno tenerte<br />de vuelta.</h1>
-          <p>Continúa con Google para administrar el inventario compartido.</p>
+          <p>Ingresa con tu usuario y contraseña o continúa con Google.</p>
         </div>
         {error && <p className="form-error" role="alert">{error}</p>}
-        <a className="button button-primary button-wide login-submit" href="/auth/google/login">
-          Continuar con Google <ArrowUpRight size={17} />
+        <form className="login-form" onSubmit={submitCredentials}>
+          <label htmlFor="login-username">Usuario</label>
+          <input
+            autoComplete="username"
+            id="login-username"
+            name="username"
+            onChange={(event) => setUsername(event.target.value)}
+            required
+            value={username}
+          />
+          <label htmlFor="login-password">Contraseña</label>
+          <input
+            autoComplete="current-password"
+            id="login-password"
+            name="password"
+            onChange={(event) => setPassword(event.target.value)}
+            required
+            type="password"
+            value={password}
+          />
+          {loginError && <p className="form-error" role="alert">{loginError}</p>}
+          <button className="button button-primary button-wide login-submit" disabled={login.isPending} type="submit">
+            {login.isPending ? <LoaderCircle className="spin" size={17} /> : <span>Ingresar</span>}
+            <ArrowUpRight size={17} />
+          </button>
+        </form>
+        <div className="login-divider"><span>o</span></div>
+        <a className="button button-secondary button-wide login-submit" href="/auth/google/login">
+          Acceder con Google <ArrowUpRight size={17} />
         </a>
-        <div className="login-footnote"><ShieldCheck size={14} /> Acceso mediante OpenID Connect</div>
+        <div className="login-footnote"><ShieldCheck size={14} /> Sesión protegida mediante cookie HttpOnly</div>
       </section>
       <p className="login-caption">INVENTARIO, BAJO CONTROL.</p>
     </main>

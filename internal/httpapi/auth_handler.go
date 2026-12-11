@@ -15,6 +15,10 @@ type TokenIssuer interface {
 	IssueToken(username, password string) (string, error)
 }
 
+type CredentialSessionIssuer interface {
+	IssueCredentialSessionToken(username, password string) (string, error)
+}
+
 type tokenRequest struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
@@ -51,19 +55,34 @@ func NewTokenHandler(issuer TokenIssuer) http.Handler {
 	return newCredentialHandler(issuer)
 }
 
-func newCredentialHandler(issuer TokenIssuer) http.Handler {
+func NewCredentialLoginHandler(issuer CredentialSessionIssuer, secureCookie bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
-		decoder := json.NewDecoder(r.Body)
-		decoder.DisallowUnknownFields()
-
-		var credentials tokenRequest
-		if err := decoder.Decode(&credentials); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid JSON body")
+		credentials, ok := decodeCredentials(w, r)
+		if !ok {
 			return
 		}
-		if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-			writeError(w, http.StatusBadRequest, "request body must contain a single JSON object")
+
+		token, err := issuer.IssueCredentialSessionToken(credentials.Username, credentials.Password)
+		if errors.Is(err, auth.ErrInvalidCredentials) {
+			writeError(w, http.StatusUnauthorized, "invalid credentials")
+			return
+		}
+		if err != nil {
+			slog.ErrorContext(r.Context(), "issue credential session", "error", err)
+			writeError(w, http.StatusInternalServerError, "could not start session")
+			return
+		}
+
+		w.Header().Set("Cache-Control", "no-store")
+		setSessionCookie(w, token, secureCookie)
+		w.WriteHeader(http.StatusNoContent)
+	})
+}
+
+func newCredentialHandler(issuer TokenIssuer) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		credentials, ok := decodeCredentials(w, r)
+		if !ok {
 			return
 		}
 
@@ -83,6 +102,23 @@ func newCredentialHandler(issuer TokenIssuer) http.Handler {
 			ExpiresIn:   int64(auth.TokenLifetime.Seconds()),
 		})
 	})
+}
+
+func decodeCredentials(w http.ResponseWriter, r *http.Request) (tokenRequest, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	var credentials tokenRequest
+	if err := decoder.Decode(&credentials); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return tokenRequest{}, false
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "request body must contain a single JSON object")
+		return tokenRequest{}, false
+	}
+	return credentials, true
 }
 
 func setSessionCookie(w http.ResponseWriter, token string, secureCookie bool) {

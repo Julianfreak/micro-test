@@ -54,6 +54,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   session: () => request<{ status: string }>('/auth/session'),
+  login: (username: string, password: string) =>
+    request<void>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
   listItems: () => request<InventoryItem[]>('/items'),
   createItem: (item: InventoryItem) =>

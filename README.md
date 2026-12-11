@@ -7,7 +7,7 @@ Microservicio de inventario desarrollado en Go. Sirve como base de referencia pa
 - API REST para crear, listar, consultar, actualizar y eliminar artículos.
 - PostgreSQL con creación automática de la tabla al iniciar el servicio.
 - Validación de solicitudes JSON y errores HTTP consistentes.
-- Inicio de sesión web con Google OpenID Connect (Authorization Code + PKCE), cookies HttpOnly y JWT de sesión de 24 horas.
+- Inicio de sesión web con usuario y contraseña locales o con Google OpenID Connect (Authorization Code + PKCE), cookies HttpOnly y JWT de sesión de 24 horas.
 - JWT Bearer con credenciales configuradas por entorno para clientes API.
 - Chequeos de salud diferenciados: liveness y readiness.
 - Apagado graceful y límites de tiempo para las conexiones HTTP.
@@ -33,7 +33,7 @@ Desde la raíz del repositorio, copia el archivo de entorno y configura el clien
 cp .env.example .env
 ```
 
-Completa `.env` con el ID y el secreto de cliente de Google según [Configurar Google OAuth](#configurar-google-oauth). Reemplaza también los valores locales de `JWT_USERNAME`, `JWT_PASSWORD` y `JWT_SECRET`; genera `JWT_SECRET` con `openssl rand -hex 32`. Estas credenciales JWT se conservan para clientes API, no para el acceso web. `.env` es local, está excluido de Git y del contexto de Docker, y no debe compartirse ni usarse como almacén de secretos en producción.
+Completa `.env` con el ID y el secreto de cliente de Google según [Configurar Google OAuth](#configurar-google-oauth) si usarás ese método de acceso. Reemplaza `JWT_USERNAME` y `JWT_PASSWORD` por las credenciales locales de inicio de sesión y configura `JWT_SECRET` con `openssl rand -hex 32`; las mismas credenciales también sirven para solicitar JWT Bearer de API. `.env` es local, está excluido de Git y del contexto de Docker, y no debe compartirse ni usarse como almacén de secretos en producción.
 
 Luego construye e inicia el stack:
 
@@ -92,12 +92,14 @@ Cada artículo tiene un SKU único, un nombre y una cantidad no negativa:
 | `GET` | `/health/live` | Indica que el proceso está activo |
 | `GET` | `/health/ready` | Comprueba que PostgreSQL responde |
 | `GET` | `/health` | Alias de readiness, conservado por compatibilidad |
+| `POST` | `/auth/login` | Inicia sesión web con `JWT_USERNAME` y `JWT_PASSWORD` |
+| `GET` | `/auth/session` | Comprueba la sesión web actual |
 | `POST` | `/auth/token` | Emite un JWT Bearer para clientes API |
 | `GET` | `/auth/google/login` | Inicia el flujo Google OpenID Connect |
 | `GET` | `/auth/google/callback` | Valida la respuesta de Google y establece la sesión web |
 | `POST` | `/auth/logout` | Cierra la sesión eliminando la cookie |
 
-Las rutas protegidas aceptan `Authorization: Bearer <token>` o la cookie de sesión `HttpOnly`. `/auth/token`, las rutas OAuth de Google, `/auth/logout` y las sondas `/health`, `/health/live` y `/health/ready` son públicas. Swagger y las rutas de inventario requieren autenticación. Las sondas de salud usan `Cache-Control: no-store` y no exponen datos de inventario ni credenciales. La cookie y los JWT expiran después de 24 horas. La interfaz web usa OpenID Connect con Authorization Code + PKCE; valida `state`, `nonce`, firma, emisor, audiencia, expiración y correo verificado. El token de Google no se expone al navegador ni se almacena; el backend emite su propia cookie de sesión. `/auth/token` conserva la autenticación por credenciales de entorno para clientes API. Toda cuenta Google autenticada comparte el mismo inventario global; no hay separación por usuario ni roles.
+Las rutas protegidas aceptan `Authorization: Bearer <token>` o la cookie de sesión `HttpOnly`. `/auth/login`, `/auth/token`, las rutas OAuth de Google, `/auth/logout` y las sondas `/health`, `/health/live` y `/health/ready` son públicas; `/auth/session`, Swagger y las rutas de inventario requieren autenticación. Las sondas de salud usan `Cache-Control: no-store` y no exponen datos de inventario ni credenciales. La cookie y los JWT expiran después de 24 horas. El inicio con usuario y contraseña valida las credenciales configuradas en `JWT_USERNAME` y `JWT_PASSWORD`; Google usa OpenID Connect con Authorization Code + PKCE y valida `state`, `nonce`, firma, emisor, audiencia, expiración y correo verificado. El token de Google no se expone al navegador ni se almacena; el backend emite su propia cookie de sesión. `/auth/token` emite JWT Bearer para clientes API. Toda sesión autenticada comparte el mismo inventario global; no hay separación por usuario ni roles.
 `POST /items` acepta opcionalmente `Idempotency-Key`: durante 24 horas, repetir la misma clave y el mismo contenido devuelve el resultado original; reutilizar la clave con otro contenido responde `409`. Sin esa cabecera, se conserva el comportamiento actual.
 
 Para probar la API localmente en Insomnia, usa HTTP (el servidor local no configura TLS):
@@ -143,8 +145,8 @@ La especificación OpenAPI está disponible en Swagger UI y en `docs/swagger.jso
 |---|---|---|
 | `PORT` | `8089` | Puerto HTTP, entre 1 y 65535 |
 | `DATABASE_URL` | `postgres://micro_test:micro_test@localhost:5432/micro_test?sslmode=disable` | DSN de conexión a PostgreSQL |
-| `JWT_USERNAME` | — | Usuario requerido para solicitar un token |
-| `JWT_PASSWORD` | — | Contraseña requerida para solicitar un token |
+| `JWT_USERNAME` | — | Usuario local para iniciar sesión y solicitar un token |
+| `JWT_PASSWORD` | — | Contraseña local para iniciar sesión y solicitar un token |
 | `JWT_SECRET` | — | Clave de firma HS256 requerida; mínimo 32 bytes |
 | `GOOGLE_CLIENT_ID` | — | ID del cliente OAuth 2.0 de Google |
 | `GOOGLE_CLIENT_SECRET` | — | Secreto del cliente OAuth 2.0 de Google |
@@ -161,6 +163,8 @@ La especificación OpenAPI está disponible en Swagger UI y en `docs/swagger.jso
 5. Inicia el stack con `docker compose up --build -d` y abre `http://localhost:8082`.
 
 Mientras la pantalla de consentimiento esté en modo **Prueba**, Google solo permitirá iniciar sesión a las cuentas que agregues como usuarios de prueba. Para aceptar cuentas generales, configura y publica la aplicación según los requisitos de verificación de Google. Si cambias `WEB_PORT`, actualiza `GOOGLE_REDIRECT_URL` y registra la misma URI exacta en Google Cloud. En un entorno público usa HTTPS, define `COOKIE_SECURE=true` y guarda los secretos en un gestor de secretos.
+
+Si Google muestra `Error 401: invalid_client`, el `GOOGLE_CLIENT_ID` configurado no corresponde a un cliente OAuth válido. Copia el ID y el secreto del cliente de tipo **Aplicación web** correcto desde Google Cloud; verifica también que la URI de retorno autorizada coincida exactamente. Mientras corriges esa configuración, puedes iniciar sesión con el usuario y la contraseña definidos en `JWT_USERNAME` y `JWT_PASSWORD`.
 
 Para ejecutar el servicio directamente con Go, inicia PostgreSQL por separado y carga las variables configuradas en `.env` (Go no lee ese archivo automáticamente):
 

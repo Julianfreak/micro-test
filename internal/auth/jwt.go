@@ -45,13 +45,28 @@ func NewManager(username, password, secret string) (*Manager, error) {
 }
 
 func (m *Manager) IssueToken(username, password string) (string, error) {
-	validUsername := subtle.ConstantTimeCompare([]byte(username), []byte(m.username))
-	validPassword := subtle.ConstantTimeCompare([]byte(password), []byte(m.password))
-	if validUsername&validPassword != 1 {
-		return "", ErrInvalidCredentials
+	if err := m.validateCredentials(username, password); err != nil {
+		return "", err
 	}
 
 	return m.issueToken(m.username, apiTokenType)
+}
+
+func (m *Manager) IssueCredentialSessionToken(username, password string) (string, error) {
+	if err := m.validateCredentials(username, password); err != nil {
+		return "", err
+	}
+
+	return m.issueToken(m.username, sessionTokenType)
+}
+
+func (m *Manager) validateCredentials(username, password string) error {
+	validUsername := subtle.ConstantTimeCompare([]byte(username), []byte(m.username))
+	validPassword := subtle.ConstantTimeCompare([]byte(password), []byte(m.password))
+	if validUsername&validPassword != 1 {
+		return ErrInvalidCredentials
+	}
+	return nil
 }
 
 func (m *Manager) IssueSessionToken(subject string) (string, error) {

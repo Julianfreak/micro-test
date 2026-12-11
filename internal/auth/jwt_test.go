@@ -50,6 +50,16 @@ func TestIssueAndValidateToken(t *testing.T) {
 	if err := manager.ValidateToken(sessionToken); err != nil {
 		t.Fatalf("ValidateToken(session) error = %v", err)
 	}
+	credentialSession, err := manager.IssueCredentialSessionToken("operator", "strong-password")
+	if err != nil {
+		t.Fatalf("IssueCredentialSessionToken() error = %v", err)
+	}
+	if err := manager.ValidateToken(credentialSession); err != nil {
+		t.Fatalf("ValidateToken(credential session) error = %v", err)
+	}
+	if _, err := manager.IssueCredentialSessionToken("operator", "wrong-password"); err != ErrInvalidCredentials {
+		t.Fatalf("IssueCredentialSessionToken() error = %v, want ErrInvalidCredentials", err)
+	}
 	if _, err := manager.IssueSessionToken(""); err == nil {
 		t.Fatal("IssueSessionToken() error = nil, want empty-subject error")
 	}

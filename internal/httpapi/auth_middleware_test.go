@@ -35,6 +35,7 @@ func TestAuthMiddlewareProtectsRoutesAndAllowsConfiguredCredentials(t *testing.T
 	}{
 		{name: "missing token", path: "/items", wantStatus: http.StatusUnauthorized},
 		{name: "token route is public", path: "/auth/token", wantStatus: http.StatusNoContent},
+		{name: "credential login route is public", path: "/auth/login", wantStatus: http.StatusNoContent},
 		{name: "session route requires authentication", path: "/auth/session", wantStatus: http.StatusUnauthorized},
 		{name: "logout route is public", path: "/auth/logout", wantStatus: http.StatusNoContent},
 		{name: "Google login route is public", path: "/auth/google/login", wantStatus: http.StatusNoContent},

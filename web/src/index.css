@@ -217,6 +217,8 @@ tbody tr:hover { background: #fcfcfe; }
 .login-form input::placeholder { color: #aeb2ba; }
 .login-submit { min-height: 42px; justify-content: center; margin-top: 9px; }
 .login-submit svg:last-child { margin-left: auto; }
+.login-divider { display: flex; align-items: center; gap: 12px; margin: 15px 0; color: #a0a4ad; font-size: 9px; }
+.login-divider::before, .login-divider::after { height: 1px; flex: 1; background: #ececf2; content: ''; }
 .login-footnote { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 22px; color: #a0a4ad; font-size: 9px; }
 .login-footnote svg { color: #6aaa8e; }
 .login-caption { position: absolute; bottom: 20px; margin: 0; color: #adafba; font-size: 8px; font-weight: 600; letter-spacing: 1.5px; }
