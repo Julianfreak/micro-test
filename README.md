@@ -41,7 +41,7 @@ Luego construye e inicia el stack:
 docker compose up --build -d
 ```
 
-Ese comando construye e inicia **PostgreSQL, la API y la interfaz web**. No hace falta abrir otra terminal ni ejecutar comandos de npm para usar la aplicación: cuando los contenedores estén listos, abre `http://localhost:8080`.
+Ese comando construye e inicia **PostgreSQL, la API y la interfaz web**. No hace falta abrir otra terminal ni ejecutar comandos de npm para usar la aplicación: cuando los contenedores estén listos, abre `http://localhost:8082`.
 
 Verifica el estado y los logs:
 
@@ -50,8 +50,8 @@ docker compose ps
 docker compose logs -f
 ```
 
-La interfaz web queda disponible en `http://localhost:8080`; Nginx sirve los recursos estáticos y reenvía `/auth`, `/health`, `/items` y `/swagger` a la API mediante la red interna de Compose. La API también queda disponible directamente en `http://localhost:8089` y Swagger en `http://localhost:8089/swagger/index.html`.
-Si el puerto `8080` ya está ocupado, puedes cambiar el puerto de la interfaz, por ejemplo con `WEB_PORT=8081 docker compose up --build -d`.
+La interfaz web queda disponible en `http://localhost:8082`; Nginx escucha en el puerto `8080` dentro del contenedor y Compose publica ese servicio en el puerto `8082` del equipo. Nginx sirve los recursos estáticos y reenvía `/auth`, `/health`, `/items` y `/swagger` a la API mediante la red interna de Compose. La API también queda disponible directamente en `http://localhost:8089` y Swagger en `http://localhost:8089/swagger/index.html`.
+Si necesitas otro puerto de interfaz, define `WEB_PORT` (por ejemplo, `WEB_PORT=8083`) y actualiza `GOOGLE_REDIRECT_URL` a `http://localhost:8083/auth/google/callback`; registra esa misma URI en Google Cloud.
 PostgreSQL conserva los datos en el volumen `postgres_data`; `docker compose down` detiene los servicios sin borrar ese volumen.
 
 Para detener los servicios:
@@ -148,16 +148,17 @@ La especificación OpenAPI está disponible en Swagger UI y en `docs/swagger.jso
 | `JWT_SECRET` | — | Clave de firma HS256 requerida; mínimo 32 bytes |
 | `GOOGLE_CLIENT_ID` | — | ID del cliente OAuth 2.0 de Google |
 | `GOOGLE_CLIENT_SECRET` | — | Secreto del cliente OAuth 2.0 de Google |
-| `GOOGLE_REDIRECT_URL` | `http://localhost:8080/auth/google/callback` | URI de retorno registrada en Google Cloud; usa HTTPS fuera de localhost |
+| `WEB_PORT` | `8082` | Puerto del equipo en el que se publica la interfaz web |
+| `GOOGLE_REDIRECT_URL` | `http://localhost:8082/auth/google/callback` | URI de retorno registrada en Google Cloud; usa HTTPS fuera de localhost |
 | `COOKIE_SECURE` | `false` | Activa el atributo `Secure` de la cookie; debe ser `true` detrás de HTTPS en producción |
 
 ### Configurar Google OAuth
 
 1. En Google Cloud Console, crea un proyecto y configura la pantalla de consentimiento OAuth.
 2. Crea un ID de cliente OAuth de tipo **Aplicación web**.
-3. En **URI de redireccionamiento autorizados**, registra exactamente `http://localhost:8080/auth/google/callback`.
+3. En **URI de redireccionamiento autorizados**, registra exactamente `http://localhost:8082/auth/google/callback`.
 4. Copia el ID de cliente y el secreto en `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET` dentro de `.env`; no los incluyas en Git.
-5. Inicia el stack con `docker compose up --build -d` y abre `http://localhost:8080`.
+5. Inicia el stack con `docker compose up --build -d` y abre `http://localhost:8082`.
 
 Mientras la pantalla de consentimiento esté en modo **Prueba**, Google solo permitirá iniciar sesión a las cuentas que agregues como usuarios de prueba. Para aceptar cuentas generales, configura y publica la aplicación según los requisitos de verificación de Google. Si cambias `WEB_PORT`, actualiza `GOOGLE_REDIRECT_URL` y registra la misma URI exacta en Google Cloud. En un entorno público usa HTTPS, define `COOKIE_SECURE=true` y guarda los secretos en un gestor de secretos.
 

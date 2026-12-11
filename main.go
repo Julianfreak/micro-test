@@ -90,6 +90,7 @@ func run() (runErr error) {
 	service := inventory.NewService(store)
 	mux := httpapi.NewHandler(service, store).Routes()
 	mux.Handle("POST /auth/token", httpapi.NewTokenHandler(tokenManager))
+	mux.Handle("GET /auth/session", httpapi.NewSessionHandler())
 	mux.Handle("POST /auth/logout", httpapi.NewLogoutHandler(secureCookie))
 	mux.Handle("GET /auth/google/login", httpapi.NewGoogleLoginHandler(googleAuth, secureCookie))
 	mux.Handle("GET /auth/google/callback", httpapi.NewGoogleCallbackHandler(googleAuth, tokenManager, secureCookie))

@@ -39,6 +39,25 @@ func TestTokenHandlerIssuesBearerToken(t *testing.T) {
 	}
 }
 
+func TestSessionHandlerReturnsAuthenticatedStatus(t *testing.T) {
+	response := httptest.NewRecorder()
+	NewSessionHandler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/auth/session", nil))
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	if response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("session response must not be cached")
+	}
+	var result sessionResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatalf("decode session response: %v", err)
+	}
+	if result.Status != "authenticated" {
+		t.Fatalf("session status = %q, want authenticated", result.Status)
+	}
+}
+
 func TestLogoutHandlerExpiresSessionCookie(t *testing.T) {
 	response := httptest.NewRecorder()
 	NewLogoutHandler(true).ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/auth/logout", nil))

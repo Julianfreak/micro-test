@@ -53,7 +53,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  session: () => request<{ status: string }>('/health/live'),
+  session: () => request<{ status: string }>('/auth/session'),
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
   listItems: () => request<InventoryItem[]>('/items'),
   createItem: (item: InventoryItem) =>

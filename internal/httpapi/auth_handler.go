@@ -26,6 +26,17 @@ type tokenResponse struct {
 	ExpiresIn   int64  `json:"expires_in"`
 }
 
+type sessionResponse struct {
+	Status string `json:"status"`
+}
+
+func NewSessionHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, sessionResponse{Status: "authenticated"})
+	})
+}
+
 // @Summary      Obtain a JWT access token
 // @Tags         auth
 // @Accept       json
