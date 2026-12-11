@@ -89,6 +89,10 @@ func run() (runErr error) {
 
 	service := inventory.NewService(store)
 	mux := httpapi.NewHandler(service, store).Routes()
+	imageHandler := httpapi.NewItemImageHandler(store)
+	mux.Handle("POST /items/{sku}/images", http.HandlerFunc(imageHandler.Upload))
+	mux.Handle("GET /items/{sku}/images", http.HandlerFunc(imageHandler.List))
+	mux.Handle("GET /items/{sku}/images/{imageID}", http.HandlerFunc(imageHandler.Get))
 	mux.Handle("POST /auth/token", httpapi.NewTokenHandler(tokenManager))
 	mux.Handle("POST /auth/login", httpapi.NewCredentialLoginHandler(tokenManager, secureCookie))
 	mux.Handle("GET /auth/session", httpapi.NewSessionHandler())

@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -85,6 +86,32 @@ func TestStorePostgresIntegration(t *testing.T) {
 		t.Fatalf("listed inventory does not include %q", sku)
 	}
 
+	imageData := []byte("integration image data")
+	createdImages, err := store.CreateImages(ctx, sku, []inventory.NewItemImage{
+		{ContentType: "image/png", Data: imageData},
+		{ContentType: "image/jpeg", Data: []byte("second integration image")},
+	})
+	if err != nil {
+		t.Fatalf("create inventory item images: %v", err)
+	}
+	if len(createdImages) != 2 {
+		t.Fatalf("created image count = %d, want 2", len(createdImages))
+	}
+	listedImages, err := store.ListImages(ctx, sku)
+	if err != nil {
+		t.Fatalf("list inventory item images: %v", err)
+	}
+	if len(listedImages) != 2 || listedImages[0].ID != createdImages[0].ID {
+		t.Fatalf("listed images = %+v, want created images %+v", listedImages, createdImages)
+	}
+	storedImage, err := store.GetImage(ctx, sku, createdImages[0].ID)
+	if err != nil {
+		t.Fatalf("get inventory item image: %v", err)
+	}
+	if !bytes.Equal(storedImage.Data, imageData) || storedImage.ContentType != "image/png" {
+		t.Fatalf("stored image = %+v, want original image data and content type", storedImage.ItemImage)
+	}
+
 	updated, err := store.Update(ctx, sku, inventory.Item{
 		SKU: sku, Name: "Updated integration item", Quantity: 8,
 	})
@@ -100,6 +127,9 @@ func TestStorePostgresIntegration(t *testing.T) {
 	}
 	if _, err := store.Get(ctx, sku); !errors.Is(err, inventory.ErrNotFound) {
 		t.Fatalf("get deleted item error = %v, want %v", err, inventory.ErrNotFound)
+	}
+	if _, err := store.ListImages(ctx, sku); !errors.Is(err, inventory.ErrNotFound) {
+		t.Fatalf("list images for deleted item error = %v, want %v", err, inventory.ErrNotFound)
 	}
 
 	idempotentItem := inventory.Item{SKU: idempotentSKU, Name: "Idempotent item", Quantity: 5}

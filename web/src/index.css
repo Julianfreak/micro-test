@@ -187,9 +187,20 @@ tbody tr:hover { background: #fcfcfe; }
 .dialog-form input { width: 100%; height: 38px; padding: 0 10px; border: 1px solid #e6e8ed; border-radius: 6px; outline: 0; color: #353a44; font-size: 11px; transition: border-color .15s, box-shadow .15s; }
 .dialog-form input:focus { border-color: #aaa0ed; box-shadow: 0 0 0 3px rgba(98,84,217,.09); }
 .dialog-form input:disabled { background: #f7f7f9; color: #9297a0; }
+.dialog-form input[type=file] { height: auto; padding: 8px; background: #fbfbfd; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid #f0f1f3; }
 .dialog-actions .button { min-height: 36px; }
 .form-error { margin: 2px 0 0; color: #c34f4f; font-size: 10px; line-height: 1.45; }
+.image-preview-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; }
+.image-preview { position: relative; overflow: hidden; border: 1px solid #ececf2; border-radius: 7px; background: #fbfbfd; }
+.image-preview img { display: block; width: 100%; height: 78px; object-fit: cover; }
+.image-preview > span { display: block; overflow: hidden; padding: 5px 25px 5px 7px; color: #777d87; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.image-preview .icon-button { position: absolute; top: 4px; right: 4px; width: 23px; height: 23px; border: 1px solid rgba(255,255,255,.7); background: rgba(255,255,255,.93); }
+.image-gallery-dialog { max-height: calc(100vh - 36px); overflow-y: auto; }
+.image-gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(125px, 1fr)); gap: 12px; margin-top: 20px; }
+.image-gallery-card { overflow: hidden; margin: 0; border: 1px solid #ececf2; border-radius: 8px; background: #fbfbfd; }
+.image-gallery-card img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; background: #f6f6f9; }
+.image-gallery-card figcaption { padding: 8px; color: #777d87; font-size: 9px; }
 .confirm-card { width: min(100%, 390px); padding: 27px; }
 .confirm-icon { display: grid; width: 42px; height: 42px; place-items: center; margin-bottom: 17px; border-radius: 12px; background: #fff0f0; color: #d25454; }
 .confirm-card h2 { margin-bottom: 8px; }

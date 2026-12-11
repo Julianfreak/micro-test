@@ -34,6 +34,7 @@ func TestAuthMiddlewareProtectsRoutesAndAllowsConfiguredCredentials(t *testing.T
 		wantStatus int
 	}{
 		{name: "missing token", path: "/items", wantStatus: http.StatusUnauthorized},
+		{name: "image route requires authentication", path: "/items/SKU-1/images", wantStatus: http.StatusUnauthorized},
 		{name: "token route is public", path: "/auth/token", wantStatus: http.StatusNoContent},
 		{name: "credential login route is public", path: "/auth/login", wantStatus: http.StatusNoContent},
 		{name: "session route requires authentication", path: "/auth/session", wantStatus: http.StatusUnauthorized},
@@ -46,6 +47,7 @@ func TestAuthMiddlewareProtectsRoutesAndAllowsConfiguredCredentials(t *testing.T
 		{name: "health route does not accept a suffix", path: "/health/other", wantStatus: http.StatusUnauthorized},
 		{name: "valid bearer token", path: "/items", authHeader: "Bearer valid", wantStatus: http.StatusNoContent},
 		{name: "valid session cookie", path: "/items", cookie: "valid", wantStatus: http.StatusNoContent},
+		{name: "valid session cookie authenticates image route", path: "/items/SKU-1/images", cookie: "valid", wantStatus: http.StatusNoContent},
 		{name: "valid session cookie authenticates session route", path: "/auth/session", cookie: "valid", wantStatus: http.StatusNoContent},
 		{name: "wrong authorization scheme", path: "/items", authHeader: "Basic token", wantStatus: http.StatusUnauthorized},
 		{name: "invalid bearer token", path: "/items", authHeader: "Bearer invalid", wantStatus: http.StatusUnauthorized},

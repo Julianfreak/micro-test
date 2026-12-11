@@ -5,6 +5,7 @@ Microservicio de inventario desarrollado en Go. Sirve como base de referencia pa
 ## Funcionalidades
 
 - API REST para crear, listar, consultar, actualizar y eliminar artículos.
+- Galería de hasta cinco imágenes por carga y 5 MiB por archivo, almacenadas en PostgreSQL.
 - PostgreSQL con creación automática de la tabla al iniciar el servicio.
 - Validación de solicitudes JSON y errores HTTP consistentes.
 - Inicio de sesión web con usuario y contraseña locales o con Google OpenID Connect (Authorization Code + PKCE), cookies HttpOnly y JWT de sesión de 24 horas.
@@ -89,6 +90,9 @@ Cada artículo tiene un SKU único, un nombre y una cantidad no negativa:
 | `GET` | `/items/{sku}` | Consulta un artículo |
 | `PUT` | `/items/{sku}` | Actualiza el artículo; el SKU del cuerpo debe coincidir con la ruta |
 | `DELETE` | `/items/{sku}` | Elimina un artículo |
+| `GET` | `/items/{sku}/images` | Lista las imágenes de un artículo |
+| `POST` | `/items/{sku}/images` | Sube imágenes como `multipart/form-data`, usando el campo `images` |
+| `GET` | `/items/{sku}/images/{imageID}` | Sirve una imagen del artículo |
 | `GET` | `/health/live` | Indica que el proceso está activo |
 | `GET` | `/health/ready` | Comprueba que PostgreSQL responde |
 | `GET` | `/health` | Alias de readiness, conservado por compatibilidad |
@@ -99,7 +103,7 @@ Cada artículo tiene un SKU único, un nombre y una cantidad no negativa:
 | `GET` | `/auth/google/callback` | Valida la respuesta de Google y establece la sesión web |
 | `POST` | `/auth/logout` | Cierra la sesión eliminando la cookie |
 
-Las rutas protegidas aceptan `Authorization: Bearer <token>` o la cookie de sesión `HttpOnly`. `/auth/login`, `/auth/token`, las rutas OAuth de Google, `/auth/logout` y las sondas `/health`, `/health/live` y `/health/ready` son públicas; `/auth/session`, Swagger y las rutas de inventario requieren autenticación. Las sondas de salud usan `Cache-Control: no-store` y no exponen datos de inventario ni credenciales. La cookie y los JWT expiran después de 24 horas. El inicio con usuario y contraseña valida las credenciales configuradas en `JWT_USERNAME` y `JWT_PASSWORD`; Google usa OpenID Connect con Authorization Code + PKCE y valida `state`, `nonce`, firma, emisor, audiencia, expiración y correo verificado. El token de Google no se expone al navegador ni se almacena; el backend emite su propia cookie de sesión. `/auth/token` emite JWT Bearer para clientes API. Toda sesión autenticada comparte el mismo inventario global; no hay separación por usuario ni roles.
+Las rutas protegidas aceptan `Authorization: Bearer <token>` o la cookie de sesión `HttpOnly`. `/auth/login`, `/auth/token`, las rutas OAuth de Google, `/auth/logout` y las sondas `/health`, `/health/live` y `/health/ready` son públicas; `/auth/session`, Swagger, las rutas de inventario y las de imágenes requieren autenticación. Las sondas de salud usan `Cache-Control: no-store` y no exponen datos de inventario ni credenciales. La cookie y los JWT expiran después de 24 horas. El inicio con usuario y contraseña valida las credenciales configuradas en `JWT_USERNAME` y `JWT_PASSWORD`; Google usa OpenID Connect con Authorization Code + PKCE y valida `state`, `nonce`, firma, emisor, audiencia, expiración y correo verificado. El token de Google no se expone al navegador ni se almacena; el backend emite su propia cookie de sesión. `/auth/token` emite JWT Bearer para clientes API. Las imágenes admitidas son JPEG, PNG, GIF y WebP; se aceptan hasta cinco imágenes por carga, con un máximo de 5 MiB cada una. Toda sesión autenticada comparte el mismo inventario global; no hay separación por usuario ni roles.
 `POST /items` acepta opcionalmente `Idempotency-Key`: durante 24 horas, repetir la misma clave y el mismo contenido devuelve el resultado original; reutilizar la clave con otro contenido responde `409`. Sin esa cabecera, se conserva el comportamiento actual.
 
 Para probar la API localmente en Insomnia, usa HTTP (el servidor local no configura TLS):

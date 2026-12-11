@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
@@ -10,6 +10,7 @@ import {
   ChevronDown,
   CircleHelp,
   Clock3,
+  Image,
   LayoutDashboard,
   LoaderCircle,
   LogOut,
@@ -23,7 +24,13 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react'
-import { ApiError, api, type InventoryItem } from './api'
+import {
+  ApiError,
+  api,
+  MAX_ITEM_IMAGES_PER_UPLOAD,
+  MAX_ITEM_IMAGE_SIZE_BYTES,
+  type InventoryItem,
+} from './api'
 
 const EMPTY_ITEMS: InventoryItem[] = []
 
@@ -155,16 +162,40 @@ function InventoryDashboard() {
   const [search, setSearch] = useState('')
   const [dialogItem, setDialogItem] = useState<InventoryItem | null | undefined>()
   const [deleteItem, setDeleteItem] = useState<InventoryItem | null>(null)
+  const [imageViewerItem, setImageViewerItem] = useState<InventoryItem | null>(null)
   const [notice, setNotice] = useState('')
   const items = useQuery({
     queryKey: ['items'],
     queryFn: api.listItems,
   })
   const saveItem = useMutation({
-    mutationFn: (item: InventoryItem) =>
-      dialogItem ? api.updateItem(dialogItem.sku, item) : api.createItem(item),
-    onSuccess: async () => {
+    mutationFn: async ({ item, images }: { item: InventoryItem; images: File[] }) => {
+      const savedItem = dialogItem
+        ? await api.updateItem(dialogItem.sku, item)
+        : await api.createItem(item)
+      if (images.length > 0) {
+        try {
+          await api.uploadItemImages(savedItem.sku, images)
+        } catch (uploadError) {
+          if (!dialogItem) {
+            try {
+              await api.deleteItem(savedItem.sku)
+            } catch (rollbackError) {
+              const uploadMessage = uploadError instanceof Error ? uploadError.message : 'error desconocido'
+              const rollbackMessage = rollbackError instanceof Error ? rollbackError.message : 'error desconocido'
+              throw new Error(`No se guardaron las imágenes (${uploadMessage}) y tampoco se pudo revertir el artículo (${rollbackMessage}).`)
+            }
+          }
+          throw uploadError
+        }
+      }
+      return savedItem
+    },
+    onSuccess: async (_savedItem, variables) => {
       await queryClient.invalidateQueries({ queryKey: ['items'] })
+      if (variables.images.length > 0) {
+        await queryClient.invalidateQueries({ queryKey: ['item-images', variables.item.sku] })
+      }
       setDialogItem(undefined)
       setNotice(dialogItem ? 'Artículo actualizado correctamente.' : 'Artículo agregado al inventario.')
     },
@@ -205,8 +236,8 @@ function InventoryDashboard() {
     }
   }, [error, queryClient])
 
-  function submitItem(item: InventoryItem) {
-    saveItem.mutate(item)
+  function submitItem(item: InventoryItem, images: File[]) {
+    saveItem.mutate({ item, images })
   }
 
   return (
@@ -375,6 +406,12 @@ function InventoryDashboard() {
                         <td>
                           <div className="row-actions">
                             <button
+                              aria-label={`Ver imágenes de ${item.name}`}
+                              className="icon-button"
+                              onClick={() => setImageViewerItem(item)}
+                              title="Ver imágenes"
+                            ><Image size={16} /></button>
+                            <button
                               aria-label={`Editar ${item.name}`}
                               className="icon-button"
                               onClick={() => { setNotice(''); setDialogItem(item) }}
@@ -410,6 +447,12 @@ function InventoryDashboard() {
           error={saveItem.error instanceof Error ? saveItem.error.message : undefined}
           onClose={() => { setDialogItem(undefined); saveItem.reset() }}
           onSave={submitItem}
+        />
+      )}
+      {imageViewerItem && (
+        <ImageGalleryDialog
+          item={imageViewerItem}
+          onClose={() => setImageViewerItem(null)}
         />
       )}
       {deleteItem && (
@@ -469,15 +512,57 @@ function ItemDialog({
   isSaving: boolean
   error?: string
   onClose: () => void
-  onSave: (item: InventoryItem) => void
+  onSave: (item: InventoryItem, images: File[]) => void
 }) {
   const [sku, setSku] = useState(item?.sku ?? '')
   const [name, setName] = useState(item?.name ?? '')
   const [quantity, setQuantity] = useState(item?.quantity.toString() ?? '0')
+  const [images, setImages] = useState<{ file: File; previewURL: string }[]>([])
+  const [imageError, setImageError] = useState('')
+  const imagePreviewURLs = useRef(new Set<string>())
+
+  useEffect(() => () => {
+    imagePreviewURLs.current.forEach((url) => URL.revokeObjectURL(url))
+    imagePreviewURLs.current.clear()
+  }, [])
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    onSave({ sku: sku.trim(), name: name.trim(), quantity: Number(quantity) })
+    onSave({ sku: sku.trim(), name: name.trim(), quantity: Number(quantity) }, images.map(({ file }) => file))
+  }
+
+  function selectImages(event: ChangeEvent<HTMLInputElement>) {
+    const selected = Array.from(event.target.files ?? [])
+    event.target.value = ''
+    const invalidType = selected.find((file) => file.type && !['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(file.type))
+    if (invalidType) {
+      setImageError('Solo puedes seleccionar imágenes JPG, PNG, GIF o WebP.')
+      return
+    }
+    if (selected.some((file) => file.size > MAX_ITEM_IMAGE_SIZE_BYTES)) {
+      setImageError('Cada imagen debe pesar como máximo 5 MiB.')
+      return
+    }
+    if (images.length + selected.length > MAX_ITEM_IMAGES_PER_UPLOAD) {
+      setImageError(`Puedes subir hasta ${MAX_ITEM_IMAGES_PER_UPLOAD} imágenes por carga.`)
+      return
+    }
+    setImageError('')
+    const previews = selected.map((file) => {
+      const previewURL = URL.createObjectURL(file)
+      imagePreviewURLs.current.add(previewURL)
+      return { file, previewURL }
+    })
+    setImages((current) => [...current, ...previews])
+  }
+
+  function removeImage(index: number) {
+    const removed = images[index]
+    if (removed) {
+      URL.revokeObjectURL(removed.previewURL)
+      imagePreviewURLs.current.delete(removed.previewURL)
+    }
+    setImages((current) => current.filter((_, currentIndex) => currentIndex !== index))
   }
 
   return (
@@ -485,7 +570,7 @@ function ItemDialog({
       <section aria-labelledby="item-dialog-title" aria-modal="true" className="dialog-card" role="dialog">
         <div className="dialog-header">
           <div className="dialog-icon"><Package size={20} /></div>
-          <button aria-label="Cerrar" className="icon-button dialog-close" onClick={onClose}><X size={18} /></button>
+          <button aria-label="Cerrar" className="icon-button dialog-close" disabled={isSaving} onClick={onClose}><X size={18} /></button>
           <div className="eyebrow">{item ? 'EDITAR INVENTARIO' : 'NUEVO REGISTRO'}</div>
           <h2 id="item-dialog-title">{item ? 'Actualizar artículo' : 'Agregar artículo'}</h2>
           <p>{item ? 'Modifica los datos de este artículo.' : 'Completa los datos para agregarlo a tu inventario.'}</p>
@@ -505,6 +590,33 @@ function ItemDialog({
           />
           <label htmlFor="item-quantity">Unidades disponibles</label>
           <input id="item-quantity" min="0" onChange={(event) => setQuantity(event.target.value)} required step="1" type="number" value={quantity} />
+          <label htmlFor="item-images">Imágenes <span>Opcional · hasta 5 por carga, 5 MiB cada una</span></label>
+          <input
+            accept="image/jpeg,image/png,image/gif,image/webp"
+            disabled={isSaving || images.length >= MAX_ITEM_IMAGES_PER_UPLOAD}
+            id="item-images"
+            multiple
+            onChange={selectImages}
+            type="file"
+          />
+          {images.length > 0 && (
+            <div className="image-preview-grid">
+              {images.map(({ file, previewURL }, index) => (
+                <div className="image-preview" key={`${file.name}-${index}`}>
+                  <img alt={`Vista previa de ${file.name}`} src={previewURL} />
+                  <span title={file.name}>{file.name}</span>
+                  <button
+                    aria-label={`Quitar ${file.name}`}
+                    className="icon-button"
+                    disabled={isSaving}
+                    onClick={() => removeImage(index)}
+                    type="button"
+                  ><X size={14} /></button>
+                </div>
+              ))}
+            </div>
+          )}
+          {imageError && <p className="form-error" role="alert">{imageError}</p>}
           {error && <p className="form-error" role="alert">{error}</p>}
           <div className="dialog-actions">
             <button className="button button-secondary" disabled={isSaving} onClick={onClose} type="button">Cancelar</button>
@@ -514,6 +626,53 @@ function ItemDialog({
             </button>
           </div>
         </form>
+      </section>
+    </div>
+  )
+}
+
+function ImageGalleryDialog({
+  item,
+  onClose,
+}: {
+  item: InventoryItem
+  onClose: () => void
+}) {
+  const images = useQuery({
+    queryKey: ['item-images', item.sku],
+    queryFn: () => api.listItemImages(item.sku),
+  })
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <section aria-labelledby="image-gallery-title" aria-modal="true" className="dialog-card image-gallery-dialog" role="dialog">
+        <div className="dialog-header">
+          <div className="dialog-icon"><Image size={20} /></div>
+          <button aria-label="Cerrar" className="icon-button dialog-close" onClick={onClose}><X size={18} /></button>
+          <div className="eyebrow">GALERÍA DEL ARTÍCULO</div>
+          <h2 id="image-gallery-title">{item.name}</h2>
+          <p>SKU: {item.sku}</p>
+        </div>
+        {images.isPending ? (
+          <div className="table-loading"><LoaderCircle className="spin" size={23} /> Cargando imágenes…</div>
+        ) : images.isError ? (
+          <div className="empty-state"><AlertCircle size={24} /><strong>No se pudieron cargar las imágenes</strong><button className="text-button" onClick={() => void images.refetch()}>Reintentar</button></div>
+        ) : images.data.length === 0 ? (
+          <div className="empty-state"><Image size={24} /><strong>Este artículo aún no tiene imágenes</strong><span>Puedes agregarlas al crear o editar el artículo.</span></div>
+        ) : (
+          <div className="image-gallery-grid">
+            {images.data.map((image, index) => (
+              <figure className="image-gallery-card" key={image.id}>
+                <img
+                  alt={`${item.name}, imagen ${index + 1}`}
+                  loading="lazy"
+                  src={api.itemImageURL(item.sku, image.id)}
+                />
+                <figcaption>Imagen {index + 1}</figcaption>
+              </figure>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   )

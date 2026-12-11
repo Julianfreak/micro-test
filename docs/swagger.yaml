@@ -39,6 +39,17 @@ definitions:
       updated_at:
         type: string
     type: object
+  inventory.ItemImage:
+    properties:
+      content_type:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: integer
+      sku:
+        type: string
+    type: object
 host: localhost:8089
 info:
   contact:
@@ -323,6 +334,129 @@ paths:
       security:
       - BearerAuth: []
       summary: Update an inventory item
+      tags:
+      - inventory
+  /items/{sku}/images:
+    get:
+      parameters:
+      - description: Stock keeping unit
+        in: path
+        name: sku
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/inventory.ItemImage'
+            type: array
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+      security:
+      - BearerAuth: []
+      summary: List images for an inventory item
+      tags:
+      - inventory
+    post:
+      consumes:
+      - multipart/form-data
+      parameters:
+      - description: Stock keeping unit
+        in: path
+        name: sku
+        required: true
+        type: string
+      - description: Image file; repeat the field for multiple images
+        in: formData
+        name: images
+        required: true
+        type: file
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            items:
+              $ref: '#/definitions/inventory.ItemImage'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "413":
+          description: Request Entity Too Large
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+      security:
+      - BearerAuth: []
+      summary: Upload images for an inventory item
+      tags:
+      - inventory
+  /items/{sku}/images/{imageID}:
+    get:
+      parameters:
+      - description: Stock keeping unit
+        in: path
+        name: sku
+        required: true
+        type: string
+      - description: Image ID
+        in: path
+        name: imageID
+        required: true
+        type: integer
+      produces:
+      - application/octet-stream
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get an image for an inventory item
       tags:
       - inventory
 schemes:

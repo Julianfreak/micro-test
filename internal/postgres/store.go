@@ -21,6 +21,7 @@ type Store struct {
 }
 
 var _ inventory.Repository = (*Store)(nil)
+var _ inventory.ImageRepository = (*Store)(nil)
 
 func Open(ctx context.Context, databaseURL string) (*Store, error) {
 	db, err := sql.Open("postgres", databaseURL)
@@ -36,6 +37,7 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 	for _, file := range []string{
 		"migrations/001_inventory_items.sql",
 		"migrations/002_idempotency_requests.sql",
+		"migrations/003_inventory_item_images.sql",
 	} {
 		migration, err := migrations.ReadFile(file)
 		if err != nil {
@@ -266,6 +268,99 @@ func (s *Store) Delete(ctx context.Context, sku string) error {
 		return inventory.ErrNotFound
 	}
 	return nil
+}
+
+func (s *Store) ListImages(ctx context.Context, sku string) ([]inventory.ItemImage, error) {
+	var exists bool
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM inventory_items WHERE sku = $1)`, sku,
+	).Scan(&exists); err != nil {
+		return nil, fmt.Errorf("check inventory item for images: %w", err)
+	}
+	if !exists {
+		return nil, inventory.ErrNotFound
+	}
+
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, sku, content_type, created_at
+		FROM inventory_item_images
+		WHERE sku = $1
+		ORDER BY id`, sku)
+	if err != nil {
+		return nil, fmt.Errorf("query inventory item images: %w", err)
+	}
+	defer rows.Close()
+
+	images := make([]inventory.ItemImage, 0)
+	for rows.Next() {
+		var image inventory.ItemImage
+		if err := rows.Scan(&image.ID, &image.SKU, &image.ContentType, &image.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan inventory item image: %w", err)
+		}
+		images = append(images, image)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate inventory item images: %w", err)
+	}
+	return images, nil
+}
+
+func (s *Store) CreateImages(ctx context.Context, sku string, images []inventory.NewItemImage) ([]inventory.ItemImage, error) {
+	if len(images) == 0 {
+		return []inventory.ItemImage{}, nil
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin image upload transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	var exists bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM inventory_items WHERE sku = $1)`, sku,
+	).Scan(&exists); err != nil {
+		return nil, fmt.Errorf("check inventory item for image upload: %w", err)
+	}
+	if !exists {
+		return nil, inventory.ErrNotFound
+	}
+
+	created := make([]inventory.ItemImage, 0, len(images))
+	for _, image := range images {
+		var metadata inventory.ItemImage
+		err := tx.QueryRowContext(ctx, `
+			INSERT INTO inventory_item_images (sku, content_type, image_data)
+			VALUES ($1, $2, $3)
+			RETURNING id, sku, content_type, created_at`,
+			sku, image.ContentType, image.Data,
+		).Scan(&metadata.ID, &metadata.SKU, &metadata.ContentType, &metadata.CreatedAt)
+		if err != nil {
+			return nil, fmt.Errorf("insert inventory item image: %w", err)
+		}
+		created = append(created, metadata)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit image upload transaction: %w", err)
+	}
+	return created, nil
+}
+
+func (s *Store) GetImage(ctx context.Context, sku string, imageID int64) (inventory.StoredItemImage, error) {
+	var image inventory.StoredItemImage
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, sku, content_type, image_data, created_at
+		FROM inventory_item_images
+		WHERE sku = $1 AND id = $2`, sku, imageID,
+	).Scan(&image.ID, &image.SKU, &image.ContentType, &image.Data, &image.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return inventory.StoredItemImage{}, inventory.ErrNotFound
+	}
+	if err != nil {
+		return inventory.StoredItemImage{}, fmt.Errorf("query inventory item image: %w", err)
+	}
+	return image, nil
 }
 
 func isUniqueViolation(err error) bool {

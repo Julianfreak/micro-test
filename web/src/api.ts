@@ -5,6 +5,16 @@ export interface InventoryItem {
   updated_at?: string
 }
 
+export interface ItemImage {
+  id: number
+  sku: string
+  content_type: string
+  created_at: string
+}
+
+export const MAX_ITEM_IMAGES_PER_UPLOAD = 5
+export const MAX_ITEM_IMAGE_SIZE_BYTES = 5 * 1024 * 1024
+
 interface ApiErrorBody {
   error?: string
 }
@@ -34,7 +44,7 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
-  if (init.body) headers.set('Content-Type', 'application/json')
+  if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json')
 
   let response: Response
   try {
@@ -74,4 +84,16 @@ export const api = {
     }),
   deleteItem: (sku: string) =>
     request<void>(`/items/${encodeURIComponent(sku)}`, { method: 'DELETE' }),
+  listItemImages: (sku: string) =>
+    request<ItemImage[]>(`/items/${encodeURIComponent(sku)}/images`),
+  uploadItemImages: (sku: string, files: File[]) => {
+    const formData = new FormData()
+    files.forEach((file) => formData.append('images', file))
+    return request<ItemImage[]>(`/items/${encodeURIComponent(sku)}/images`, {
+      method: 'POST',
+      body: formData,
+    })
+  },
+  itemImageURL: (sku: string, imageID: number) =>
+    `/items/${encodeURIComponent(sku)}/images/${imageID}`,
 }
