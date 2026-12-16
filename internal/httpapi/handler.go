@@ -20,6 +20,8 @@ type inventoryUseCases interface {
 	Create(context.Context, inventory.Item) (inventory.Item, error)
 	CreateIdempotently(context.Context, string, [32]byte, inventory.Item) (inventory.Item, error)
 	Update(context.Context, string, inventory.Item) (inventory.Item, error)
+	Decrement(context.Context, string, int32) (inventory.Item, error)
+	DecrementIdempotently(context.Context, string, [32]byte, string, int32) (inventory.Item, error)
 	Delete(context.Context, string) error
 }
 
@@ -45,6 +47,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	mux.HandleFunc("POST /items", h.create)
 	mux.HandleFunc("GET /items/{sku}", h.get)
 	mux.HandleFunc("PUT /items/{sku}", h.update)
+	mux.HandleFunc("POST /items/{sku}/decrement", h.decrement)
 	mux.HandleFunc("DELETE /items/{sku}", h.delete)
 	return mux
 }
@@ -140,19 +143,17 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 // @Router       /items [post]
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	var item inventory.Item
-	if err := decodeItem(w, r, &item); err != nil {
+	if err := decodeJSON(w, r, &item); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	rawKey := r.Header.Get("Idempotency-Key")
-	key := strings.TrimSpace(rawKey)
-	if (rawKey != "" && key == "") || len(key) > 255 {
-		writeError(w, http.StatusBadRequest, "Idempotency-Key must contain between 1 and 255 bytes")
+	key, err := parseIdempotencyKey(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
 	var created inventory.Item
-	var err error
 	if key == "" {
 		created, err = h.service.Create(r.Context(), item)
 	} else {
@@ -200,6 +201,22 @@ func hashCreateRequest(item inventory.Item) ([32]byte, error) {
 	return sha256.Sum256(payload), nil
 }
 
+func hashDecrementRequest(sku string, quantity int32) ([32]byte, error) {
+	payload, err := json.Marshal(struct {
+		Operation string `json:"operation"`
+		SKU       string `json:"sku"`
+		Quantity  int32  `json:"quantity"`
+	}{
+		Operation: "decrement",
+		SKU:       sku,
+		Quantity:  quantity,
+	})
+	if err != nil {
+		return [32]byte{}, fmt.Errorf("encode inventory decrement request: %w", err)
+	}
+	return sha256.Sum256(payload), nil
+}
+
 // @Summary      Update an inventory item
 // @Tags         inventory
 // @Accept       json
@@ -215,7 +232,7 @@ func hashCreateRequest(item inventory.Item) ([32]byte, error) {
 // @Router       /items/{sku} [put]
 func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	var item inventory.Item
-	if err := decodeItem(w, r, &item); err != nil {
+	if err := decodeJSON(w, r, &item); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -234,6 +251,75 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, updated)
+}
+
+type decrementRequest struct {
+	Quantity int32 `json:"quantity"`
+}
+
+// @Summary      Atomically decrement inventory stock
+// @Tags         inventory
+// @Accept       json
+// @Produce      json
+// @Param        sku path string true "Stock keeping unit"
+// @Param        request body decrementRequest true "Positive quantity to decrement"
+// @Param        Idempotency-Key header string false "Optional key for safely retrying this request"
+// @Success      200 {object} inventory.Item
+// @Failure      400 {object} errorResponse
+// @Failure      404 {object} errorResponse
+// @Failure      409 {object} errorResponse
+// @Failure      500 {object} errorResponse
+// @Failure      401 {object} errorResponse
+// @Security     BearerAuth
+// @Router       /items/{sku}/decrement [post]
+func (h *Handler) decrement(w http.ResponseWriter, r *http.Request) {
+	var request decrementRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	key, err := parseIdempotencyKey(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var item inventory.Item
+	if key == "" {
+		item, err = h.service.Decrement(r.Context(), r.PathValue("sku"), request.Quantity)
+	} else {
+		fingerprint, hashErr := hashDecrementRequest(r.PathValue("sku"), request.Quantity)
+		if hashErr != nil {
+			slog.ErrorContext(r.Context(), "hash idempotent decrement request", "error", hashErr)
+			writeError(w, http.StatusInternalServerError, "could not process idempotency key")
+			return
+		}
+		item, err = h.service.DecrementIdempotently(
+			r.Context(), key, fingerprint, r.PathValue("sku"), request.Quantity,
+		)
+	}
+	if errors.Is(err, inventory.ErrInvalid) {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if errors.Is(err, inventory.ErrIdempotencyKeyReuse) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if errors.Is(err, inventory.ErrNotFound) {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if errors.Is(err, inventory.ErrInsufficientStock) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if err != nil {
+		slog.ErrorContext(r.Context(), "decrement inventory stock", "error", err)
+		writeError(w, http.StatusInternalServerError, "could not decrement inventory stock")
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
 }
 
 // @Summary      Delete an inventory item
@@ -259,17 +345,26 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func decodeItem(w http.ResponseWriter, r *http.Request, item *inventory.Item) error {
+func decodeJSON(w http.ResponseWriter, r *http.Request, value any) error {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(item); err != nil {
+	if err := decoder.Decode(value); err != nil {
 		return fmt.Errorf("invalid JSON body: %w", err)
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return errors.New("request body must contain a single JSON object")
 	}
 	return nil
+}
+
+func parseIdempotencyKey(r *http.Request) (string, error) {
+	rawKey := r.Header.Get("Idempotency-Key")
+	key := strings.TrimSpace(rawKey)
+	if (rawKey != "" && key == "") || len(key) > 255 {
+		return "", errors.New("Idempotency-Key must contain between 1 and 255 bytes")
+	}
+	return key, nil
 }
 
 type errorResponse struct {

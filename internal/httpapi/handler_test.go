@@ -13,13 +13,14 @@ import (
 )
 
 type fakeUseCases struct {
-	items       map[string]inventory.Item
-	idempotency map[string]fakeIdempotencyRecord
-	createErr   error
-	listErr     error
-	getErr      error
-	updateErr   error
-	deleteErr   error
+	items        map[string]inventory.Item
+	idempotency  map[string]fakeIdempotencyRecord
+	createErr    error
+	listErr      error
+	getErr       error
+	updateErr    error
+	decrementErr error
+	deleteErr    error
 }
 
 type fakeIdempotencyRecord struct {
@@ -96,6 +97,34 @@ func (s *fakeUseCases) Update(_ context.Context, sku string, item inventory.Item
 	}
 	s.items[sku] = item
 	return item, nil
+}
+
+func (s *fakeUseCases) Decrement(_ context.Context, sku string, quantity int32) (inventory.Item, error) {
+	if s.decrementErr != nil {
+		return inventory.Item{}, s.decrementErr
+	}
+	item, ok := s.items[sku]
+	if !ok {
+		return inventory.Item{}, inventory.ErrNotFound
+	}
+	if item.Quantity < quantity {
+		return inventory.Item{}, inventory.ErrInsufficientStock
+	}
+	item.Quantity -= quantity
+	s.items[sku] = item
+	return item, nil
+}
+
+func (s *fakeUseCases) DecrementIdempotently(ctx context.Context, key string, requestHash [32]byte, sku string, quantity int32) (inventory.Item, error) {
+	if previous, ok := s.idempotency[key]; ok {
+		if previous.hash != requestHash {
+			return inventory.Item{}, inventory.ErrIdempotencyKeyReuse
+		}
+		return previous.item, previous.err
+	}
+	item, err := s.Decrement(ctx, sku, quantity)
+	s.idempotency[key] = fakeIdempotencyRecord{hash: requestHash, item: item, err: err}
+	return item, err
 }
 
 func (s *fakeUseCases) Delete(_ context.Context, sku string) error {
@@ -292,6 +321,83 @@ func TestHandlerUpdateMapsApplicationErrors(t *testing.T) {
 				t.Fatalf("status = %d, want %d; body: %s", response.Code, test.want, response.Body)
 			}
 		})
+	}
+}
+
+func TestHandlerDecrementMapsErrorsAndReturnsUpdatedItem(t *testing.T) {
+	tests := []struct {
+		name         string
+		decrementErr error
+		seed         bool
+		body         string
+		want         int
+		quantity     int32
+	}{
+		{name: "invalid quantity", decrementErr: inventory.ErrInvalid, body: `{"quantity":0}`, want: http.StatusBadRequest},
+		{name: "missing item", decrementErr: inventory.ErrNotFound, body: `{"quantity":1}`, want: http.StatusNotFound},
+		{name: "insufficient stock", decrementErr: inventory.ErrInsufficientStock, seed: true, body: `{"quantity":3}`, want: http.StatusConflict},
+		{name: "success", seed: true, body: `{"quantity":2}`, want: http.StatusOK, quantity: 3},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			service := newFakeUseCases()
+			service.decrementErr = test.decrementErr
+			if test.seed {
+				service.items["SKU-1"] = inventory.Item{SKU: "SKU-1", Name: "Widget", Quantity: 5}
+			}
+			handler := NewHandler(service, fakeReadiness{}).Routes()
+			response := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodPost, "/items/SKU-1/decrement", strings.NewReader(test.body))
+			handler.ServeHTTP(response, request)
+			if response.Code != test.want {
+				t.Fatalf("status = %d, want %d; body: %s", response.Code, test.want, response.Body)
+			}
+			if test.want == http.StatusOK {
+				var item inventory.Item
+				if err := json.Unmarshal(response.Body.Bytes(), &item); err != nil {
+					t.Fatalf("decode response: %v", err)
+				}
+				if item.Quantity != test.quantity {
+					t.Errorf("response quantity = %d, want %d", item.Quantity, test.quantity)
+				}
+			}
+		})
+	}
+}
+
+func TestHandlerDecrementReplaysIdempotentResponse(t *testing.T) {
+	service := newFakeUseCases()
+	service.items["SKU-1"] = inventory.Item{SKU: "SKU-1", Name: "Widget", Quantity: 5}
+	handler := NewHandler(service, fakeReadiness{}).Routes()
+
+	sendDecrement := func(quantity string) *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(
+			http.MethodPost,
+			"/items/SKU-1/decrement",
+			strings.NewReader(`{"quantity":`+quantity+`}`),
+		)
+		request.Header.Set("Idempotency-Key", "decrement-1")
+		handler.ServeHTTP(response, request)
+		return response
+	}
+
+	first := sendDecrement("2")
+	replayed := sendDecrement("2")
+	if first.Code != http.StatusOK || replayed.Code != http.StatusOK {
+		t.Fatalf("statuses = (%d, %d), want (%d, %d)", first.Code, replayed.Code, http.StatusOK, http.StatusOK)
+	}
+	if first.Body.String() != replayed.Body.String() {
+		t.Fatalf("replayed response = %q, want original response %q", replayed.Body.String(), first.Body.String())
+	}
+	if service.items["SKU-1"].Quantity != 3 {
+		t.Fatalf("stock after replay = %d, want 3", service.items["SKU-1"].Quantity)
+	}
+
+	changed := sendDecrement("1")
+	if changed.Code != http.StatusConflict {
+		t.Fatalf("same key with changed quantity status = %d, want %d", changed.Code, http.StatusConflict)
 	}
 }
 

@@ -95,6 +95,39 @@ func (r *memoryRepository) Update(_ context.Context, sku string, item Item) (Ite
 	return item, nil
 }
 
+func (r *memoryRepository) Decrement(_ context.Context, sku string, quantity int32) (Item, error) {
+	if r.err != nil {
+		return Item{}, r.err
+	}
+	item, exists := r.items[sku]
+	if !exists {
+		return Item{}, ErrNotFound
+	}
+	if item.Quantity < quantity {
+		return Item{}, ErrInsufficientStock
+	}
+	item.Quantity -= quantity
+	item.UpdatedAt = time.Now()
+	r.items[sku] = item
+	return item, nil
+}
+
+func (r *memoryRepository) DecrementIdempotently(ctx context.Context, key string, requestHash [32]byte, sku string, quantity int32) (Item, error) {
+	if r.err != nil {
+		return Item{}, r.err
+	}
+	if previous, ok := r.idempotency[key]; ok {
+		if previous.hash != requestHash {
+			return Item{}, ErrIdempotencyKeyReuse
+		}
+		return previous.item, previous.err
+	}
+
+	item, err := r.Decrement(ctx, sku, quantity)
+	r.idempotency[key] = memoryIdempotencyRecord{hash: requestHash, item: item, err: err}
+	return item, err
+}
+
 func (r *memoryRepository) Delete(_ context.Context, sku string) error {
 	if r.err != nil {
 		return r.err
@@ -192,6 +225,83 @@ func TestServiceUpdateRejectsMismatchedSKU(t *testing.T) {
 	}
 	if len(repository.items) != 0 {
 		t.Fatalf("Update() persisted mismatched item: %+v", repository.items)
+	}
+}
+
+func TestServiceDecrementValidatesAndPreservesStockOnFailure(t *testing.T) {
+	repository := newMemoryRepository()
+	repository.items["SKU-1"] = Item{SKU: "SKU-1", Name: "Widget", Quantity: 3}
+	service := NewService(repository)
+	ctx := context.Background()
+
+	updated, err := service.Decrement(ctx, "SKU-1", 2)
+	if err != nil {
+		t.Fatalf("Decrement() error = %v", err)
+	}
+	if updated.Quantity != 1 {
+		t.Fatalf("Decrement() quantity = %d, want 1", updated.Quantity)
+	}
+
+	for _, quantity := range []int32{0, -1, 2} {
+		_, err := service.Decrement(ctx, "SKU-1", quantity)
+		wantErr := ErrInvalid
+		if quantity == 2 {
+			wantErr = ErrInsufficientStock
+		}
+		if !errors.Is(err, wantErr) {
+			t.Errorf("Decrement(%d) error = %v, want %v", quantity, err, wantErr)
+		}
+		item, getErr := service.Get(ctx, "SKU-1")
+		if getErr != nil {
+			t.Fatalf("Get() after failed Decrement(): %v", getErr)
+		}
+		if item.Quantity != 1 {
+			t.Errorf("quantity after failed Decrement(%d) = %d, want 1", quantity, item.Quantity)
+		}
+	}
+
+	if _, err := service.Decrement(ctx, "missing", 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Decrement() missing item error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestServiceDecrementIdempotentlyReplaysResults(t *testing.T) {
+	repository := newMemoryRepository()
+	repository.items["SKU-1"] = Item{SKU: "SKU-1", Name: "Widget", Quantity: 3}
+	service := NewService(repository)
+	ctx := context.Background()
+	hash := [32]byte{1}
+
+	first, err := service.DecrementIdempotently(ctx, "decrement-1", hash, "SKU-1", 2)
+	if err != nil {
+		t.Fatalf("first DecrementIdempotently() error = %v", err)
+	}
+	replayed, err := service.DecrementIdempotently(ctx, "decrement-1", hash, "SKU-1", 2)
+	if err != nil {
+		t.Fatalf("replayed DecrementIdempotently() error = %v", err)
+	}
+	if replayed != first {
+		t.Fatalf("replayed item = %+v, want original result %+v", replayed, first)
+	}
+	if repository.items["SKU-1"].Quantity != 1 {
+		t.Fatalf("stock after replay = %d, want 1", repository.items["SKU-1"].Quantity)
+	}
+	if _, err := service.DecrementIdempotently(ctx, "decrement-1", [32]byte{2}, "SKU-1", 1); !errors.Is(err, ErrIdempotencyKeyReuse) {
+		t.Fatalf("changed request error = %v, want ErrIdempotencyKeyReuse", err)
+	}
+
+	_, firstErr := service.DecrementIdempotently(ctx, "insufficient-1", [32]byte{3}, "SKU-1", 2)
+	if !errors.Is(firstErr, ErrInsufficientStock) {
+		t.Fatalf("first insufficient-stock error = %v, want ErrInsufficientStock", firstErr)
+	}
+	if _, err := service.Update(ctx, "SKU-1", Item{SKU: "SKU-1", Name: "Widget", Quantity: 4}); err != nil {
+		t.Fatalf("Update() after insufficient-stock result: %v", err)
+	}
+	if _, err := service.DecrementIdempotently(ctx, "insufficient-1", [32]byte{3}, "SKU-1", 2); !errors.Is(err, ErrInsufficientStock) {
+		t.Fatalf("replayed insufficient-stock error = %v, want ErrInsufficientStock", err)
+	}
+	if repository.items["SKU-1"].Quantity != 4 {
+		t.Fatalf("stock after replayed failure = %d, want 4", repository.items["SKU-1"].Quantity)
 	}
 }
 

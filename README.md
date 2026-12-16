@@ -89,6 +89,7 @@ Cada artículo tiene un SKU único, un nombre y una cantidad no negativa:
 | `POST` | `/items` | Crea un artículo; responde `409` si el SKU ya existe o se reutiliza una clave con otro contenido |
 | `GET` | `/items/{sku}` | Consulta un artículo |
 | `PUT` | `/items/{sku}` | Actualiza el artículo; el SKU del cuerpo debe coincidir con la ruta |
+| `POST` | `/items/{sku}/decrement` | Descuenta/reserva unidades atómicamente; requiere `{"quantity":N}` con `N > 0`, responde `409` si no hay stock suficiente; acepta `Idempotency-Key` |
 | `DELETE` | `/items/{sku}` | Elimina un artículo |
 | `GET` | `/items/{sku}/images` | Lista las imágenes de un artículo |
 | `POST` | `/items/{sku}/images` | Sube imágenes como `multipart/form-data`, usando el campo `images` |
@@ -105,6 +106,10 @@ Cada artículo tiene un SKU único, un nombre y una cantidad no negativa:
 
 Las rutas protegidas aceptan `Authorization: Bearer <token>` o la cookie de sesión `HttpOnly`. `/auth/login`, `/auth/token`, las rutas OAuth de Google, `/auth/logout` y las sondas `/health`, `/health/live` y `/health/ready` son públicas; `/auth/session`, Swagger, las rutas de inventario y las de imágenes requieren autenticación. Las sondas de salud usan `Cache-Control: no-store` y no exponen datos de inventario ni credenciales. La cookie y los JWT expiran después de 24 horas. El inicio con usuario y contraseña valida las credenciales configuradas en `JWT_USERNAME` y `JWT_PASSWORD`; Google usa OpenID Connect con Authorization Code + PKCE y valida `state`, `nonce`, firma, emisor, audiencia, expiración y correo verificado. El token de Google no se expone al navegador ni se almacena; el backend emite su propia cookie de sesión. `/auth/token` emite JWT Bearer para clientes API. Las imágenes admitidas son JPEG, PNG, GIF y WebP; se aceptan hasta cinco imágenes por carga, con un máximo de 5 MiB cada una. Toda sesión autenticada comparte el mismo inventario global; no hay separación por usuario ni roles.
 `POST /items` acepta opcionalmente `Idempotency-Key`: durante 24 horas, repetir la misma clave y el mismo contenido devuelve el resultado original; reutilizar la clave con otro contenido responde `409`. Sin esa cabecera, se conserva el comportamiento actual.
+
+Para consumir o reservar stock concurrentemente, usa `POST /items/{sku}/decrement` con un cuerpo como `{"quantity":2}`. PostgreSQL aplica la resta y la condición de stock suficiente en una sola operación atómica: las solicitudes que excedan el inventario reciben `409`, y la cantidad nunca queda negativa por esta ruta. Una cantidad no positiva responde `400` y un SKU inexistente `404`. `PUT /items/{sku}` sigue reemplazando la cantidad indicada y conserva semántica de última escritura gana; no lo uses para descontar stock concurrentemente.
+
+Esta ruta acepta opcionalmente `Idempotency-Key` (de 1 a 255 bytes). Conserva durante 24 horas el resultado asociado a esa clave y a la combinación de SKU y cantidad: repetir una solicitud idéntica devuelve el resultado original sin volver a descontar; usar la misma clave con otro SKU o cantidad responde `409`. También se repiten los resultados de falta de stock (`409`) o SKU inexistente (`404`), aunque el inventario cambie después. Las solicitudes inválidas (`400`) no consumen ni registran la clave. En reintentos, el cliente debe enviar la misma clave y el mismo cuerpo.
 
 Para probar la API localmente en Insomnia, usa HTTP (el servidor local no configura TLS):
 
@@ -129,6 +134,16 @@ curl -X POST http://localhost:8089/items \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: 550e8400-e29b-41d4-a716-446655440000' \
   -d '{"sku":"SKU-001","name":"Teclado","quantity":12}'
+```
+
+Para descontar stock y hacer que los reintentos de esa operación no lo descuenten dos veces:
+
+```bash
+curl -X POST http://localhost:8089/items/SKU-001/decrement \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: 550e8400-e29b-41d4-a716-446655440001' \
+  -d '{"quantity":2}'
 ```
 
 La interfaz web conserva la cookie HttpOnly al recargar la página. Para cerrar la sesión, envía `POST /auth/logout` desde la web.

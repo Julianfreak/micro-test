@@ -38,6 +38,7 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 		"migrations/001_inventory_items.sql",
 		"migrations/002_idempotency_requests.sql",
 		"migrations/003_inventory_item_images.sql",
+		"migrations/004_decrement_idempotency_outcomes.sql",
 	} {
 		migration, err := migrations.ReadFile(file)
 		if err != nil {
@@ -116,69 +117,24 @@ func (s *Store) Create(ctx context.Context, item inventory.Item) (inventory.Item
 }
 
 func (s *Store) CreateIdempotently(ctx context.Context, key string, requestHash [32]byte, item inventory.Item) (inventory.Item, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, outcome, storedItem, replay, err := s.claimIdempotency(ctx, key, requestHash)
 	if err != nil {
-		return inventory.Item{}, fmt.Errorf("begin idempotent create transaction: %w", err)
+		return inventory.Item{}, err
 	}
-	defer tx.Rollback()
-
-	if _, err := tx.ExecContext(ctx, `
-		DELETE FROM idempotency_requests
-		WHERE expires_at <= CURRENT_TIMESTAMP`); err != nil {
-		return inventory.Item{}, fmt.Errorf("remove expired idempotency records: %w", err)
-	}
-
-	var claimed bool
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO idempotency_requests
-			(idempotency_key, request_hash, outcome, item, expires_at)
-		VALUES ($1, $2, 'pending', NULL, CURRENT_TIMESTAMP + INTERVAL '24 hours')
-		ON CONFLICT (idempotency_key) DO UPDATE
-		SET request_hash = EXCLUDED.request_hash,
-			outcome = 'pending',
-			item = NULL,
-			created_at = CURRENT_TIMESTAMP,
-			expires_at = EXCLUDED.expires_at
-		WHERE idempotency_requests.expires_at <= CURRENT_TIMESTAMP
-		RETURNING TRUE`,
-		key, requestHash[:]).Scan(&claimed)
-	if errors.Is(err, sql.ErrNoRows) {
-		var storedHash []byte
-		var outcome string
-		var storedItem []byte
-		err = tx.QueryRowContext(ctx, `
-			SELECT request_hash, outcome, item
-			FROM idempotency_requests
-			WHERE idempotency_key = $1 AND expires_at > CURRENT_TIMESTAMP
-			FOR UPDATE`, key).Scan(&storedHash, &outcome, &storedItem)
-		if err != nil {
-			return inventory.Item{}, fmt.Errorf("load idempotency record: %w", err)
-		}
-		if !bytes.Equal(storedHash, requestHash[:]) {
-			return inventory.Item{}, inventory.ErrIdempotencyKeyReuse
-		}
-
+	if replay {
 		switch outcome {
 		case "created":
 			if err := json.Unmarshal(storedItem, &item); err != nil {
 				return inventory.Item{}, fmt.Errorf("decode idempotent create response: %w", err)
 			}
 		case "conflict":
-			if err := tx.Commit(); err != nil {
-				return inventory.Item{}, fmt.Errorf("commit idempotent create replay: %w", err)
-			}
 			return inventory.Item{}, inventory.ErrConflict
 		default:
-			return inventory.Item{}, fmt.Errorf("unexpected idempotency outcome %q", outcome)
-		}
-		if err := tx.Commit(); err != nil {
-			return inventory.Item{}, fmt.Errorf("commit idempotent create replay: %w", err)
+			return inventory.Item{}, fmt.Errorf("unexpected idempotency outcome %q for create", outcome)
 		}
 		return item, nil
 	}
-	if err != nil {
-		return inventory.Item{}, fmt.Errorf("claim idempotency key: %w", err)
-	}
+	defer tx.Rollback()
 
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO inventory_items (sku, name, quantity)
@@ -227,6 +183,122 @@ func (s *Store) CreateIdempotently(ctx context.Context, key string, requestHash 
 	return item, nil
 }
 
+func (s *Store) DecrementIdempotently(ctx context.Context, key string, requestHash [32]byte, sku string, quantity int32) (inventory.Item, error) {
+	if quantity <= 0 {
+		return inventory.Item{}, fmt.Errorf("%w: quantity to decrement must be positive", inventory.ErrInvalid)
+	}
+
+	tx, outcome, storedItem, replay, err := s.claimIdempotency(ctx, key, requestHash)
+	if err != nil {
+		return inventory.Item{}, err
+	}
+	if replay {
+		switch outcome {
+		case "decremented":
+			var item inventory.Item
+			if err := json.Unmarshal(storedItem, &item); err != nil {
+				return inventory.Item{}, fmt.Errorf("decode idempotent decrement response: %w", err)
+			}
+			return item, nil
+		case "insufficient_stock":
+			return inventory.Item{}, inventory.ErrInsufficientStock
+		case "not_found":
+			return inventory.Item{}, inventory.ErrNotFound
+		default:
+			return inventory.Item{}, fmt.Errorf("unexpected idempotency outcome %q for decrement", outcome)
+		}
+	}
+	defer tx.Rollback()
+
+	item, operationErr := decrementInventory(ctx, tx, sku, quantity)
+	outcome = "decremented"
+	var storedResponse any
+	switch {
+	case operationErr == nil:
+		storedResponse, err = json.Marshal(item)
+		if err != nil {
+			return inventory.Item{}, fmt.Errorf("encode idempotent decrement response: %w", err)
+		}
+	case errors.Is(operationErr, inventory.ErrInsufficientStock):
+		outcome = "insufficient_stock"
+	case errors.Is(operationErr, inventory.ErrNotFound):
+		outcome = "not_found"
+	default:
+		return inventory.Item{}, operationErr
+	}
+
+	result, err := tx.ExecContext(ctx, `
+		UPDATE idempotency_requests
+		SET outcome = $2, item = $3
+		WHERE idempotency_key = $1`, key, outcome, storedResponse)
+	if err != nil {
+		return inventory.Item{}, fmt.Errorf("store idempotent decrement response: %w", err)
+	}
+	if err := requireOneRow(result, "store idempotent decrement response"); err != nil {
+		return inventory.Item{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return inventory.Item{}, fmt.Errorf("commit idempotent inventory decrement: %w", err)
+	}
+	return item, operationErr
+}
+
+func (s *Store) claimIdempotency(ctx context.Context, key string, requestHash [32]byte) (*sql.Tx, string, []byte, bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, "", nil, false, fmt.Errorf("begin idempotent operation transaction: %w", err)
+	}
+	rollbackWithError := func(err error) (*sql.Tx, string, []byte, bool, error) {
+		tx.Rollback()
+		return nil, "", nil, false, err
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM idempotency_requests
+		WHERE expires_at <= CURRENT_TIMESTAMP`); err != nil {
+		return rollbackWithError(fmt.Errorf("remove expired idempotency records: %w", err))
+	}
+
+	var claimed bool
+	err = tx.QueryRowContext(ctx, `
+		INSERT INTO idempotency_requests
+			(idempotency_key, request_hash, outcome, item, expires_at)
+		VALUES ($1, $2, 'pending', NULL, CURRENT_TIMESTAMP + INTERVAL '24 hours')
+		ON CONFLICT (idempotency_key) DO UPDATE
+		SET request_hash = EXCLUDED.request_hash,
+			outcome = 'pending',
+			item = NULL,
+			created_at = CURRENT_TIMESTAMP,
+			expires_at = EXCLUDED.expires_at
+		WHERE idempotency_requests.expires_at <= CURRENT_TIMESTAMP
+		RETURNING TRUE`,
+		key, requestHash[:]).Scan(&claimed)
+	if errors.Is(err, sql.ErrNoRows) {
+		var storedHash []byte
+		var outcome string
+		var storedItem []byte
+		err = tx.QueryRowContext(ctx, `
+			SELECT request_hash, outcome, item
+			FROM idempotency_requests
+			WHERE idempotency_key = $1 AND expires_at > CURRENT_TIMESTAMP
+			FOR UPDATE`, key).Scan(&storedHash, &outcome, &storedItem)
+		if err != nil {
+			return rollbackWithError(fmt.Errorf("load idempotency record: %w", err))
+		}
+		if !bytes.Equal(storedHash, requestHash[:]) {
+			return rollbackWithError(inventory.ErrIdempotencyKeyReuse)
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, "", nil, false, fmt.Errorf("commit idempotent operation replay: %w", err)
+		}
+		return nil, outcome, storedItem, true, nil
+	}
+	if err != nil {
+		return rollbackWithError(fmt.Errorf("claim idempotency key: %w", err))
+	}
+	return tx, "", nil, false, nil
+}
+
 func requireOneRow(result sql.Result, operation string) error {
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
@@ -251,6 +323,45 @@ func (s *Store) Update(ctx context.Context, sku string, item inventory.Item) (in
 	}
 	if err != nil {
 		return inventory.Item{}, fmt.Errorf("update inventory item: %w", err)
+	}
+	return item, nil
+}
+
+func (s *Store) Decrement(ctx context.Context, sku string, quantity int32) (inventory.Item, error) {
+	return decrementInventory(ctx, s.db, sku, quantity)
+}
+
+type queryRower interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func decrementInventory(ctx context.Context, queryer queryRower, sku string, quantity int32) (inventory.Item, error) {
+	if quantity <= 0 {
+		return inventory.Item{}, fmt.Errorf("%w: quantity to decrement must be positive", inventory.ErrInvalid)
+	}
+
+	var item inventory.Item
+	err := queryer.QueryRowContext(ctx, `
+		UPDATE inventory_items
+		SET quantity = quantity - $2, updated_at = CURRENT_TIMESTAMP
+		WHERE sku = $1 AND quantity >= $2
+		RETURNING sku, name, quantity, updated_at`,
+		sku, quantity).
+		Scan(&item.SKU, &item.Name, &item.Quantity, &item.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		var exists bool
+		if err := queryer.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM inventory_items WHERE sku = $1)`, sku,
+		).Scan(&exists); err != nil {
+			return inventory.Item{}, fmt.Errorf("check inventory item after decrement: %w", err)
+		}
+		if !exists {
+			return inventory.Item{}, inventory.ErrNotFound
+		}
+		return inventory.Item{}, inventory.ErrInsufficientStock
+	}
+	if err != nil {
+		return inventory.Item{}, fmt.Errorf("decrement inventory stock: %w", err)
 	}
 	return item, nil
 }

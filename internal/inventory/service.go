@@ -46,6 +46,20 @@ func (s *Service) Update(ctx context.Context, sku string, item Item) (Item, erro
 	return s.repository.Update(ctx, sku, item)
 }
 
+func (s *Service) Decrement(ctx context.Context, sku string, quantity int32) (Item, error) {
+	if quantity <= 0 {
+		return Item{}, fmt.Errorf("%w: quantity to decrement must be positive", ErrInvalid)
+	}
+	return s.repository.Decrement(ctx, sku, quantity)
+}
+
+func (s *Service) DecrementIdempotently(ctx context.Context, key string, requestHash [32]byte, sku string, quantity int32) (Item, error) {
+	if quantity <= 0 {
+		return Item{}, fmt.Errorf("%w: quantity to decrement must be positive", ErrInvalid)
+	}
+	return s.repository.DecrementIdempotently(ctx, key, requestHash, sku, quantity)
+}
+
 func (s *Service) Delete(ctx context.Context, sku string) error {
 	return s.repository.Delete(ctx, sku)
 }

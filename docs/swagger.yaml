@@ -1,5 +1,10 @@
 basePath: /
 definitions:
+  httpapi.decrementRequest:
+    properties:
+      quantity:
+        type: integer
+    type: object
   httpapi.errorResponse:
     properties:
       error:
@@ -334,6 +339,58 @@ paths:
       security:
       - BearerAuth: []
       summary: Update an inventory item
+      tags:
+      - inventory
+  /items/{sku}/decrement:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Stock keeping unit
+        in: path
+        name: sku
+        required: true
+        type: string
+      - description: Positive quantity to decrement
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpapi.decrementRequest'
+      - description: Optional key for safely retrying this request
+        in: header
+        name: Idempotency-Key
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/inventory.Item'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+      security:
+      - BearerAuth: []
+      summary: Atomically decrement inventory stock
       tags:
       - inventory
   /items/{sku}/images:
